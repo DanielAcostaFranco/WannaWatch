@@ -13,16 +13,16 @@ The prototype currently uses local state in `localStorage` so the onboarding flo
 
 ## TMDB
 
-Copy `.env.example` to `.env.local`, add your TMDB v3 API key, and restart the dev server:
+Copy `.env.example` to `.env.local`, add your TMDB Read Access Token, and restart the dev server:
 
 ```bash
 cp .env.example .env.local
 npm run dev
 ```
 
-If you have a TMDB Read Access Token, add it as `VITE_TMDB_READ_ACCESS_TOKEN`; the app will prioritize it over `VITE_TMDB_API_KEY` and send it as a Bearer token.
+For Vercel, set `TMDB_READ_ACCESS_TOKEN` in the project's Production environment variables and redeploy. The `api/tmdb.js` function calls TMDB with the token; the browser calls only `/api/tmdb`. Never set the token with a `VITE_` prefix in Vercel. The Vite dev server runs the same API function locally. Older local `.env.local` files using `VITE_TMDB_READ_ACCESS_TOKEN` still work for development, but should be renamed to `TMDB_READ_ACCESS_TOKEN` when convenient.
 
-The current frontend fetches TMDB discovery results and ranks them using unseen filtering, genre affinity learned from ratings, vote score, and popularity. For production, move the TMDB request into a server route so the key is never exposed to the browser.
+The frontend ranks TMDB discovery results using unseen filtering, genre affinity learned from ratings, vote score, and popularity. The API endpoint is public and allows only the TMDB routes used by this app; add rate limiting or user-based quotas before opening it to heavy public traffic.
 
 ## Personalization model
 

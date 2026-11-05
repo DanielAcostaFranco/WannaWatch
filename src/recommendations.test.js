@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, tonightFitScore } from './recommendations.js'
+import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, setMovieRating, tonightFitScore } from './recommendations.js'
 
 const film = { tmdbId: 42, title: 'Past Lives', year: '2023', genre: 'Romance · Drama' }
 const emptyState = () => ({ decidedKeys: [], decided: [], saved: [], ratings: {}, exposures: {} })
@@ -64,4 +64,28 @@ test('tonight returns no pick when every candidate has already been rated', () =
   const state = emptyState()
   state.ratings[movieIdentity(film)] = 5
   assert.equal(pickTonight([film], state, null, () => 100), null)
+})
+
+test('rating a movie changes taste without advancing the current card', () => {
+  const state = { ...emptyState(), deckMovieKey: movieIdentity(film), ratingSignals: {}, genreWeights: {} }
+  assert.equal(setMovieRating(state, film, 5), true)
+  assert.equal(state.ratings[movieIdentity(film)], 5)
+  assert.equal(state.genreWeights.Romance, 2)
+  assert.equal(state.deckMovieKey, movieIdentity(film))
+  assert.equal(state.decidedKeys.length, 0)
+})
+
+test('changing stars replaces the previous signal instead of accumulating it', () => {
+  const state = { ...emptyState(), ratingSignals: {}, genreWeights: {} }
+  setMovieRating(state, film, 5)
+  setMovieRating(state, film, 1)
+  assert.equal(state.genreWeights.Romance, -2)
+  assert.equal(setMovieRating(state, film, 1), false)
+  assert.equal(state.genreWeights.Romance, -2)
+})
+
+test('invalid star values leave the profile unchanged', () => {
+  const state = emptyState()
+  assert.equal(setMovieRating(state, film, 0), false)
+  assert.deepEqual(state.ratings, {})
 })

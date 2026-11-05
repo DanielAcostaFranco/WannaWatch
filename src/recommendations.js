@@ -56,3 +56,20 @@ export function pickTonight(candidates, state, visible, score, now = Date.now())
     .filter(movie => !isExcluded(movie, state, now) && !sameMovie(movie, visible) && !history.includes(movieIdentity(movie)) && !history.includes(movieTitleKey(movie)))
     .sort((a, b) => score(b) - score(a) || movieTitleKey(a).localeCompare(movieTitleKey(b)))[0] || null
 }
+
+export function setMovieRating(state, movie, value) {
+  if (!movie || !Number.isInteger(value) || value < 1 || value > 5) return false
+  const key = movieIdentity(movie)
+  state.ratings ||= {}
+  if (state.ratings[key] === value) return false
+  state.ratingSignals ||= {}
+  state.genreWeights ||= {}
+  const previousSignal = state.ratingSignals[key] || 0
+  const nextSignal = value - 3
+  state.ratings[key] = value
+  state.ratingSignals[key] = nextSignal
+  ;(movie.genre || '').split(' · ').filter(Boolean).forEach(genre => {
+    state.genreWeights[genre] = Math.max(-5, Math.min(5, (state.genreWeights[genre] || 0) + nextSignal - previousSignal))
+  })
+  return true
+}

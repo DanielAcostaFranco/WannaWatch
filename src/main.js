@@ -1,6 +1,6 @@
 import './style.css'
 import { supabase, isSupabaseConfigured, syncProfile, recordInteraction, addToWatchlist, upsertMovie } from './supabase.js'
-import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, tonightFitScore } from './recommendations.js'
+import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, setMovieRating, tonightFitScore } from './recommendations.js'
 
 const demoMovies = [
   { title: 'The Green Knight', year: '2021', runtime: '2h 10m', genre: 'Fantasy · Drama', match: 96, trailer: 'sS6ksY8xWCY', image: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=900&q=85', blurb: 'A fearless quest through a land of myth, temptation, and strange beauty.', tint: '#18262a' },
@@ -26,7 +26,7 @@ state.expandedPrefs ||= {}; state.personSearch ||= { actors: '', directors: '' }
 state.tonightHistory ||= []
 state.exposures ||= {}; state.recentShown ||= []
 let swipeStart = null; let feedbackLock = false; let authUser = null; let authLoading = isSupabaseConfigured; let authError = ''; let magicLinkSent = false; let searchLoading = false; let personSearchLoading = false; let catalogLoading = false; let catalogPage = 0; let tonightLoading = false; let tmdbCatalogReady = false
-const tmdbKey = import.meta.env.VITE_TMDB_API_KEY; const tmdbReadToken = import.meta.env.VITE_TMDB_READ_ACCESS_TOKEN; const app = document.querySelector('#app'); const icons = { spark: '✦' }
+const app = document.querySelector('#app'); const icons = { spark: '✦' }
 const gestureIcons = {
   want: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17l-5.5-3.7-5.5 3.7z"/><path d="M12 7v6M9 10h6"/></svg>',
   pass: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
@@ -39,13 +39,13 @@ const stableNoise = movie => { let hash = 0; const text = `${movieKey(movie)}:${
 const catalogMovies = () => tmdbCatalogReady ? movies.filter(movie => movie.tmdbId) : movies
 const availableMovies = () => {
   const ranked = diverseRank(catalogMovies().filter(movie => !isExcluded(movie, state)), recommendationScore, state.recentShown, 40)
-  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.ratings[movieKey(movie)] && !state.ratings[movieTitleKey(movie)] && !state.saved.includes(movie.title))
+  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.saved.includes(movie.title))
   return pinned ? [pinned, ...ranked] : ranked
 }
 function currentMovie() {
   const focused = state.focusedMovieTitle && movies.find(movie => movie.title === state.focusedMovieTitle)
   if (focused) return focused
-  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.ratings[movieKey(movie)] && !state.ratings[movieTitleKey(movie)] && !state.saved.includes(movie.title))
+  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.saved.includes(movie.title))
   if (pinned) return pinned
   const next = availableMovies()[0] || null
   if (next) { state.deckMovieKey = movieKey(next); state.exposures[state.deckMovieKey] = Date.now(); state.exposures[movieTitleKey(next)] = Date.now(); state.recentShown.push({ title: next.title, genre: next.genre }); state.recentShown = state.recentShown.slice(-10); saveState() }
@@ -93,8 +93,7 @@ async function movieForTonight() {
   await Promise.all(shortlist.map(enrichProviders))
   return pickTonight(shortlist, state, visible, score)
 }
-function authHeaders() { return tmdbReadToken ? { Authorization: `Bearer ${tmdbReadToken}`, accept: 'application/json' } : {} }
-function tmdbUrl(path, params = {}) { const query = new URLSearchParams({ language: 'en-US', region: state.preferences?.region || 'US', include_adult: 'false', ...params }); if (!tmdbReadToken) query.set('api_key', tmdbKey); return `https://api.themoviedb.org/3${path}?${query}` }
+function tmdbUrl(path, params = {}) { const query = new URLSearchParams({ path, language: 'en-US', region: state.preferences?.region || 'US', include_adult: 'false', ...params }); return `/api/tmdb?${query}` }
 function mapMovie(movie) { return { tmdbId: movie.id, adult: movie.adult === true, title: movie.title, year: (movie.release_date || '').slice(0, 4), runtime: 'Feature film', genre: (movie.genre_ids || []).slice(0, 3).map(id => tmdbGenres[id]).filter(Boolean).join(' · ') || 'Movie', countries: movie.countries || [], actors: movie.actors || [], directors: movie.directors || [], popularity: movie.popularity || 0, match: Math.min(99, Math.round((movie.vote_average || 0) * 10)), vote_average: movie.vote_average || 0, vote_count: movie.vote_count || 0, trailer: '', providers: [], providerLink: '', review: '', detailsLoaded: false, image: movie.poster_path ? `https://image.tmdb.org/t/p/w780${movie.poster_path}` : demoMovies[0].image, blurb: movie.overview || 'A film selected for your personal discovery queue.', tint: '#202526' } }
 function directProviderUrl(providerName, title, fallback) {
   const name = providerName.toLowerCase()
@@ -115,9 +114,28 @@ function directProviderUrl(providerName, title, fallback) {
   if (name.includes('plex')) return `https://watch.plex.tv/search?q=${query}`
   return fallback
 }
-async function enrichProviders(movie) { if (!movie.tmdbId || movie.detailsLoading || movie.detailsLoaded || (!tmdbKey && !tmdbReadToken)) return; movie.detailsLoading = true; try { const [providerResponse, videoResponse, reviewResponse, detailResponse, creditsResponse] = await Promise.all([fetch(tmdbUrl(`/movie/${movie.tmdbId}/watch/providers`), { headers: authHeaders() }), fetch(tmdbUrl(`/movie/${movie.tmdbId}/videos`), { headers: authHeaders() }), fetch(tmdbUrl(`/movie/${movie.tmdbId}/reviews`, { page: '1' }), { headers: authHeaders() }), fetch(tmdbUrl(`/movie/${movie.tmdbId}`), { headers: authHeaders() }), fetch(tmdbUrl(`/movie/${movie.tmdbId}/credits`), { headers: authHeaders() })]); const data = await providerResponse.json(); const videos = await videoResponse.json(); const reviews = await reviewResponse.json(); const details = await detailResponse.json(); const credits = await creditsResponse.json(); const region = data.results?.[state.preferences?.region || 'US']; movie.providerLink = region?.link || `https://www.themoviedb.org/movie/${movie.tmdbId}/watch?locale=${state.preferences?.region || 'US'}`; movie.providers = [...(region?.flatrate || []), ...(region?.free || []), ...(region?.ads || [])].slice(0, 4).map(p => ({ name: p.provider_name, logo: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '', link: directProviderUrl(p.provider_name, movie.title, movie.providerLink) })); movie.trailer = (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer' && v.official)?.key || (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer')?.key || ''; movie.review = (reviews.results || []).find(review => review.content?.trim())?.content?.replace(/\s+/g, ' ').trim() || ''; movie.countries = (details.production_countries || []).map(country => country.name); movie.actors = (credits.cast || []).slice(0, 12).map(person => person.name); movie.directors = (credits.crew || []).filter(person => person.job === 'Director').map(person => person.name); movie.popularity = details.popularity || movie.popularity || 0; movie.detailsLoaded = true } catch {} finally { movie.detailsLoading = false } }
+async function enrichProviders(movie) {
+  if (!movie.tmdbId || movie.detailsLoading || movie.detailsLoaded) return
+  movie.detailsLoading = true
+  try {
+    const paths = ['watch/providers', 'videos', 'reviews', '', 'credits']
+    const responses = await Promise.all(paths.map(path => fetch(tmdbUrl(`/movie/${movie.tmdbId}${path ? `/${path}` : ''}`))))
+    if (responses.some(response => !response.ok)) return
+    const [data, videos, reviews, details, credits] = await Promise.all(responses.map(response => response.json()))
+    const region = data.results?.[state.preferences?.region || 'US']
+    movie.providerLink = region?.link || `https://www.themoviedb.org/movie/${movie.tmdbId}/watch?locale=${state.preferences?.region || 'US'}`
+    movie.providers = [...(region?.flatrate || []), ...(region?.free || []), ...(region?.ads || [])].slice(0, 4).map(p => ({ name: p.provider_name, logo: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '', link: directProviderUrl(p.provider_name, movie.title, movie.providerLink) }))
+    movie.trailer = (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer' && v.official)?.key || (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer')?.key || ''
+    movie.review = (reviews.results || []).find(review => review.content?.trim())?.content?.replace(/\s+/g, ' ').trim() || ''
+    movie.countries = (details.production_countries || []).map(country => country.name)
+    movie.actors = (credits.cast || []).slice(0, 12).map(person => person.name)
+    movie.directors = (credits.crew || []).filter(person => person.job === 'Director').map(person => person.name)
+    movie.popularity = details.popularity || movie.popularity || 0
+    movie.detailsLoaded = true
+  } catch {} finally { movie.detailsLoading = false }
+}
 async function loadTMDBMovies() {
-  if ((!tmdbKey && !tmdbReadToken) || catalogLoading) return
+  if (catalogLoading) return
   catalogLoading = true
   try {
     const preferredGenreIds = Object.entries(tmdbGenres).filter(([, name]) => state.preferences?.genres?.includes(name)).map(([id]) => id).join('|')
@@ -128,7 +146,7 @@ async function loadTMDBMovies() {
       ...[1, 2].map(page => ({ sort_by: 'primary_release_date.desc', page: page + offset })),
       ...(preferredGenreIds ? [1, 2].map(page => ({ sort_by: 'popularity.desc', page: page + offset, with_genres: preferredGenreIds })) : [])
     ]
-    const pages = await Promise.all(requests.map(params => fetch(tmdbUrl('/discover/movie', { 'vote_count.gte': '75', ...params, page: String(params.page) }), { headers: authHeaders() }).then(response => response.ok ? response.json() : { results: [] })))
+    const pages = await Promise.all(requests.map(params => fetch(tmdbUrl('/discover/movie', { 'vote_count.gte': '75', ...params, page: String(params.page) })).then(response => response.ok ? response.json() : { results: [] })))
     const remote = pages.flatMap(page => page.results || []).filter(movie => !movie.adult && movie.poster_path).map(mapMovie)
     remote.forEach(movie => {
       const old = movies.findIndex(existing => sameMovie(existing, movie))
@@ -146,8 +164,8 @@ async function loadTMDBMovies() {
   finally { catalogLoading = false }
 }
 function maybeRefillCatalog() { if (availableMovies().length < 12) void loadTMDBMovies() }
-async function searchTMDB(query) { if (!query.trim() || (!tmdbKey && !tmdbReadToken)) return; searchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/movie', { query: query.trim(), page: '1' }), { headers: authHeaders() }); state.searchResults = (await response.json()).results.filter(m => !m.adult).slice(0, 12).map(mapMovie); await Promise.all(state.searchResults.map(enrichProviders)); saveState() } catch { state.searchResults = [] } finally { searchLoading = false; render() } }
-async function searchPeople(type) { const query = state.personSearch[type]?.trim(); if (!query || (!tmdbKey && !tmdbReadToken)) return; personSearchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/person', { query, page: '1' }), { headers: authHeaders() }); const data = await response.json(); state.personResults[type] = (data.results || []).filter(person => person.name).slice(0, 8).map(person => ({ id: person.id, name: person.name, department: person.known_for_department || type.slice(0, -1) })); saveState() } catch { state.personResults[type] = [] } finally { personSearchLoading = false; render() } }
+async function searchTMDB(query) { if (!query.trim()) return; searchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/movie', { query: query.trim(), page: '1' })); if (!response.ok) throw new Error('Movie search unavailable'); state.searchResults = (await response.json()).results.filter(m => !m.adult).slice(0, 12).map(mapMovie); await Promise.all(state.searchResults.map(enrichProviders)); saveState() } catch { state.searchResults = [] } finally { searchLoading = false; render() } }
+async function searchPeople(type) { const query = state.personSearch[type]?.trim(); if (!query) return; personSearchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/person', { query, page: '1' })); if (!response.ok) throw new Error('People search unavailable'); const data = await response.json(); state.personResults[type] = (data.results || []).filter(person => person.name).slice(0, 8).map(person => ({ id: person.id, name: person.name, department: person.known_for_department || type.slice(0, -1) })); saveState() } catch { state.personResults[type] = [] } finally { personSearchLoading = false; render() } }
 function header() { return `<header class="topbar"><button class="brand" data-view="discover" aria-label="WannaWatch home"><img class="brand-logo-mark" src="/assets/wannawatch-mark.png" alt=""><img class="brand-wordmark" src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></button><nav><button class="nav-btn ${state.view === 'discover' ? 'active' : ''}" data-view="discover">Discover</button><button class="nav-btn ${state.view === 'search' ? 'active' : ''}" data-view="search">Search</button><button class="nav-btn ${state.view === 'watchlist' ? 'active' : ''}" data-view="watchlist">Watchlist <span class="count">${state.saved.length}</span></button></nav><button class="movie-tonight" data-action="movie-tonight"><span class="tonight-icon" aria-hidden="true"></span><span>Movie for tonight</span></button></header>` }
 function providerClass(name) { return `provider-${String(name || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }
 function providerLinks(movie) { return (movie.providers || []).map(p => typeof p === 'string' ? { name: p, link: movie.providerLink || `https://www.themoviedb.org/movie/${movie.tmdbId || ''}/watch?locale=${state.preferences?.region || 'US'}` } : p) }
@@ -157,7 +175,7 @@ function card(movie) {
   const key = movieKey(movie)
   const userRating = state.ratings[key] || 0
   const voteLabel = movie.vote_count ? Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(movie.vote_count) : 'new'
-  const rating = `<div class="movie-proof"><div class="tmdb-score"><b>★ ${(movie.vote_average || movie.match / 10 || 0).toFixed(1)}</b><span>TMDB · ${voteLabel}</span></div><div class="quick-rating" aria-label="Your rating"><span>Your rating</span><div>${[1, 2, 3, 4, 5].map(value => `<button class="rating-star ${value <= userRating ? 'selected' : ''}" data-user-rating="${value}" aria-label="Rate ${value} out of 5">★</button>`).join('')}</div></div></div>`
+  const rating = `<div class="movie-proof"><div class="tmdb-score"><b>★ ${(movie.vote_average || movie.match / 10 || 0).toFixed(1)}</b><span>TMDB · ${voteLabel}</span></div><div class="quick-rating" aria-label="Your rating"><span>Your rating</span><div>${[1, 2, 3, 4, 5].map(value => `<button class="rating-star ${value <= userRating ? 'selected' : ''}" data-user-rating="${value}" aria-label="Rate ${value} out of 5" aria-pressed="${value === userRating}">★</button>`).join('')}</div></div></div>`
   const review = movie.review ? `<p class="review-snippet">“${truncate(movie.review, 95)}” <span>TMDB review</span></p>` : ''
   const trailer = state.trailerOpen && movie.trailer
     ? `<div class="trailer"><button class="trailer-close" data-action="trailer" aria-label="Close trailer">×</button><iframe src="https://www.youtube.com/embed/${movie.trailer}?rel=0&autoplay=1" title="Trailer of ${movie.title}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
@@ -181,7 +199,19 @@ function mobileNav() { return `<nav class="mobile-nav"><button class="${state.vi
 function authLoadingScreen() { return `<div class="auth-shell"><div class="auth-loading-brand"><img src="/assets/wannawatch-mark.png" alt=""><img src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></div><p class="kicker">YOUR PERSONAL CINEMA CURATOR</p><h1>Finding your<br><em>next favorite.</em></h1></div>` }
 function authScreen() { return `<div class="auth-shell"><div class="auth-card"><img class="auth-full-logo auth-card-logo" src="/assets/wannawatch-full.png" alt="WannaWatch"><p class="kicker">YOUR PERSONAL CINEMA CURATOR</p><h1>Let’s find something<br><em>you’ll love.</em></h1><p class="auth-copy">Sign in to save your taste profile, keep your Watchlist, and get recommendations anywhere.</p><button class="oauth-button" data-auth="google"><span class="google-g">G</span>Continue with Google</button><div class="auth-divider"><span>or continue with email</span></div><div class="email-row"><input id="email-input" type="email" placeholder="you@example.com" autocomplete="email"><button data-auth="email">→</button></div>${magicLinkSent ? '<p class="auth-success">Check your inbox for your magic link.</p>' : ''}${authError ? `<p class="auth-error">${authError}</p>` : ''}<p class="auth-legal">By continuing, you agree to WannaWatch’s Terms and Privacy Policy.</p></div></div>` }
 function hydrateCurrentMovie() { const movie = currentMovie(); if (!movie?.tmdbId || movie.detailsLoaded || movie.detailsLoading) return; const key = movieKey(movie); enrichProviders(movie).then(() => { if (movieKey(currentMovie() || {}) === key) render() }) }
-function rateCurrentMovie(value) { const movie = currentMovie(); if (!movie) return; const key = movieKey(movie); const previousSignal = state.ratingSignals[key] || 0; const nextSignal = value - 3; const delta = nextSignal - previousSignal; state.ratings[key] = value; state.ratingSignals[key] = nextSignal; state.genreWeights ||= {}; (movie.genre || '').split(' · ').forEach(genre => { state.genreWeights[genre] = (state.genreWeights[genre] || 0) + delta }); if (value >= 4 || value <= 2) trainModel(movie, value >= 4 ? 1 : 0); upsertMovie(movie); recordInteraction({ tmdbId: movie.tmdbId, action: value >= 4 ? 'loved' : value <= 2 ? 'hated' : 'unknown' }); state.deckMovieKey = null; state.focusedMovieTitle = null; state.tonightPickTitle = null; saveState(); refreshDeck(); maybeRefillCatalog() }
+function rateCurrentMovie(value) {
+  const movie = currentMovie()
+  if (!setMovieRating(state, movie, value)) return
+  if (value >= 4 || value <= 2) trainModel(movie, value >= 4 ? 1 : 0)
+  upsertMovie(movie)
+  recordInteraction({ tmdbId: movie.tmdbId, action: value >= 4 ? 'loved' : value <= 2 ? 'hated' : 'unknown' })
+  saveState()
+  document.querySelectorAll('.movie-card [data-user-rating]').forEach(button => {
+    const rating = Number(button.dataset.userRating)
+    button.classList.toggle('selected', rating <= value)
+    button.setAttribute('aria-pressed', String(rating === value))
+  })
+}
 function bindRatings() { document.querySelectorAll('[data-user-rating]').forEach(button => { button.onclick = event => { event.stopPropagation(); rateCurrentMovie(Number(button.dataset.userRating)) } }) }
 function refreshDeck() {
   const deck = document.querySelector('.deck-area')
