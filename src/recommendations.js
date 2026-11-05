@@ -33,3 +33,26 @@ export function diverseRank(candidates, score, history = [], limit = candidates.
   }
   return selected
 }
+
+export function tonightFitScore(movie, state, modelProbability = 0.5) {
+  const preferences = state.preferences || {}
+  const genres = (movie.genre || '').split(' · ').filter(Boolean)
+  const favoriteGenres = genres.filter(genre => preferences.genres?.includes(genre)).length * 18
+  const learnedGenres = genres.reduce((total, genre) => total + Math.max(-5, Math.min(5, state.genreWeights?.[genre] || 0)), 0) * 6
+  const favoriteActors = (movie.actors || []).filter(actor => preferences.actors?.includes(actor)).length * 20
+  const favoriteDirectors = (movie.directors || []).filter(director => preferences.directors?.includes(director)).length * 24
+  const favoriteCountries = (movie.countries || []).some(country => preferences.countries?.includes(country)) ? 10 : 0
+  const modelConfidence = Math.min(1, (state.model?.samples || 0) / 15)
+  const learnedFit = (modelProbability - 0.5) * 60 * modelConfidence
+  const quality = Number(movie.vote_average || movie.match / 10 || 0) * 2
+  const voteConfidence = Math.min(6, Math.log10((movie.vote_count || 1) + 1) * 2)
+  const streaming = (movie.providers || []).length ? 6 : 0
+  return favoriteGenres + learnedGenres + favoriteActors + favoriteDirectors + favoriteCountries + learnedFit + quality + voteConfidence + streaming
+}
+
+export function pickTonight(candidates, state, visible, score, now = Date.now()) {
+  const history = state.tonightHistory || []
+  return candidates
+    .filter(movie => !isExcluded(movie, state, now) && !sameMovie(movie, visible) && !history.includes(movieIdentity(movie)) && !history.includes(movieTitleKey(movie)))
+    .sort((a, b) => score(b) - score(a) || movieTitleKey(a).localeCompare(movieTitleKey(b)))[0] || null
+}

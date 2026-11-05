@@ -134,3 +134,9 @@
 #app .card-caption .movie-proof{margin-top:9px}
 #app .card-caption .quick-rating>span{display:inline;color:#b8aeb0;font-size:8px}
 @media(max-width:430px){#app .card-title-row h2{font-size:22px}#app .card-title-row .trailer-toggle{min-height:32px;padding:0 8px;font-size:9px}}
+
+/* Keep tonight's recommendation at the right edge of the header. */
+#app .topbar{gap:10px}
+#app .movie-tonight{position:static;left:auto;top:auto;transform:none;margin-left:auto;flex:none}
+#app .movie-tonight:hover{transform:translateY(-1px)}
+#app .movie-tonight:active{transform:scale(.96)}
