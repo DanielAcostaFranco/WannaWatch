@@ -1,8 +1,25 @@
 const allowedPaths = [
   /^\/discover\/movie$/,
-  /^\/search\/(movie|person)$/,
-  /^\/movie\/\d+(?:\/(?:watch\/providers|videos|reviews|credits))?$/,
+  /^\/trending\/movie\/(?:day|week)$/,
+  /^\/search\/(?:movie|person)$/,
+  /^\/movie\/\d+(?:\/(?:watch\/providers|videos|reviews|credits|recommendations))?$/,
 ]
+
+const allowedParams = new Set([
+  'language', 'region', 'include_adult', 'sort_by', 'page', 'query', 'year',
+  'vote_count.gte', 'vote_average.gte', 'with_genres', 'without_genres',
+  'with_people', 'with_origin_country', 'with_original_language',
+  'certification_country', 'certification.lte',
+  'primary_release_date.lte', 'primary_release_date.gte',
+  'watch_region', 'with_watch_monetization_types', 'append_to_response',
+])
+
+const allowedAppends = new Set(['videos', 'credits', 'reviews', 'watch/providers', 'release_dates', 'recommendations'])
+
+const json = (response, status, body, headers = {}) => {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
+  response.end(JSON.stringify(body))
+}
 
 export function tmdbRequestUrl(rawUrl) {
   const incoming = new URL(rawUrl, 'http://localhost')
@@ -11,23 +28,30 @@ export function tmdbRequestUrl(rawUrl) {
 
   const url = new URL(`https://api.themoviedb.org/3${path}`)
   for (const [key, value] of incoming.searchParams) {
-    if (key !== 'path' && ['language', 'region', 'include_adult', 'sort_by', 'page', 'vote_count.gte', 'with_genres', 'query'].includes(key)) {
-      url.searchParams.set(key, value)
-    }
+    if (key === 'path' || !allowedParams.has(key)) continue
+    if (value.length > 200) return null
+    url.searchParams.set(key, value)
   }
+
   const page = Number(url.searchParams.get('page') || 1)
-  if (!Number.isInteger(page) || page < 1 || page > 100 || (url.searchParams.get('query') || '').length > 150) return null
+  if (!Number.isInteger(page) || page < 1 || page > 500) return null
+  if ((url.searchParams.get('query') || '').length > 150) return null
+  const append = url.searchParams.get('append_to_response')
+  if (append && !append.split(',').every(item => allowedAppends.has(item))) return null
   return url
 }
 
 export default async function handler(request, response) {
-  if (request.method !== 'GET') return response.writeHead(405, { Allow: 'GET' }).end()
+  if (request.method !== 'GET') {
+    response.writeHead(405, { Allow: 'GET' })
+    return response.end()
+  }
   const url = tmdbRequestUrl(request.url)
-  if (!url) return response.writeHead(400).end(JSON.stringify({ error: 'Invalid TMDB request' }))
+  if (!url) return json(response, 400, { error: 'Invalid TMDB request' })
 
   const token = process.env.TMDB_READ_ACCESS_TOKEN
   const apiKey = process.env.TMDB_API_KEY
-  if (!token && !apiKey) return response.writeHead(503).end(JSON.stringify({ error: 'TMDB is not configured' }))
+  if (!token && !apiKey) return json(response, 503, { error: 'TMDB is not configured' })
   if (!token) url.searchParams.set('api_key', apiKey)
 
   try {
@@ -38,11 +62,10 @@ export default async function handler(request, response) {
     const body = await upstream.text()
     response.writeHead(upstream.status, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': upstream.ok ? 'public, s-maxage=300, stale-while-revalidate=600' : 'no-store',
+      'Cache-Control': upstream.ok ? 'public, s-maxage=600, stale-while-revalidate=3600' : 'no-store',
     })
     response.end(body)
   } catch {
-    response.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' })
-    response.end(JSON.stringify({ error: 'TMDB is temporarily unavailable' }))
+    json(response, 502, { error: 'TMDB is temporarily unavailable' })
   }
 }

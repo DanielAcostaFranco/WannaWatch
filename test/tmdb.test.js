@@ -18,6 +18,16 @@ test('only app-used TMDB paths can be requested', () => {
   assert.equal(tmdbRequestUrl('/api/tmdb?path=https://evil.example') , null)
   assert.equal(tmdbRequestUrl('/api/tmdb?path=/movie/42/account_states'), null)
   assert.equal(tmdbRequestUrl('/api/tmdb?path=/discover/movie&page=999'), null)
+  assert.equal(tmdbRequestUrl('/api/tmdb?path=/trending/movie/week')?.pathname, '/3/trending/movie/week')
+})
+
+test('only known filters and appended resources are forwarded', () => {
+  const url = tmdbRequestUrl('/api/tmdb?path=/discover/movie&certification.lte=PG-13&certification_country=US&with_people=1|2&session_id=steal')
+  assert.equal(url.searchParams.get('certification.lte'), 'PG-13')
+  assert.equal(url.searchParams.get('with_people'), '1|2')
+  assert.equal(url.searchParams.has('session_id'), false)
+  assert.equal(tmdbRequestUrl('/api/tmdb?path=/movie/42&append_to_response=videos,credits,watch/providers')?.searchParams.get('append_to_response'), 'videos,credits,watch/providers')
+  assert.equal(tmdbRequestUrl('/api/tmdb?path=/movie/42&append_to_response=account_states'), null)
 })
 
 test('proxy adds private bearer token server-side and does not forward client auth', async () => {

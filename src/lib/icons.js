@@ -1,0 +1,41 @@
+import { raw } from './html.js'
+
+// SF Symbols–style line icons (24px grid, stroke = currentColor).
+const paths = {
+  sparkles: '<path d="M10 3.5l1.6 4.4 4.4 1.6-4.4 1.6L10 15.5l-1.6-4.4L4 9.5l4.4-1.6z"/><path d="M17.5 13.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20.5 20.5"/>',
+  bookmark: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/>',
+  bookmarkFill: '<path d="M6.5 3.5h11v17l-5.5-4-5.5 4z" fill="currentColor"/>',
+  person: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="10" r="3.2"/><path d="M6.3 18.3c1.3-2.2 3.3-3.3 5.7-3.3s4.4 1.1 5.7 3.3"/>',
+  xmark: '<path d="M6 6l12 12M18 6L6 18"/>',
+  heart: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/>',
+  heartFill: '<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z" fill="currentColor"/>',
+  thumbsDown: '<path d="M16.5 4v9.5M16.5 13.5l-3.7 6.2a1.7 1.7 0 0 1-3.1-1.2l.8-3.5H5.8a2 2 0 0 1-2-2.3l1-6.4A2.6 2.6 0 0 1 7.4 4h9.1zM16.5 4h3.7v9.5h-3.7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+  star: '<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/>',
+  starFill: '<path d="M12 3.8l2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z" fill="currentColor"/>',
+  chevronRight: '<path d="M9.5 5.5L16 12l-6.5 6.5"/>',
+  chevronLeft: '<path d="M14.5 5.5L8 12l6.5 6.5"/>',
+  undo: '<path d="M9 7L4.5 11.5 9 16"/><path d="M4.5 11.5h10a5 5 0 0 1 0 10H11"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6" fill="currentColor"/>',
+  tv: '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 20.5h8"/>',
+  film: '<rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M7.5 3.5v17M16.5 3.5v17M3.5 8h4M3.5 12h4M3.5 16h4M16.5 8h4M16.5 12h4M16.5 16h4"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.7 5.6 3.7 9s-1.2 6.4-3.7 9c-2.5-2.6-3.7-5.6-3.7-9S9.5 5.6 12 3z"/>',
+  shield: '<path d="M12 3.5l7 2.8v5.4c0 4.4-3 7.7-7 8.8-4-1.1-7-4.4-7-8.8V6.3z"/>',
+  masks: '<path d="M4 5.5c3-1.2 6-1.2 9 0v5.5c0 3-2 5-4.5 5S4 14 4 11z"/><path d="M13 9.5c2.4-.8 4.7-.6 7 .5v4.5c0 2.8-1.8 4.8-4.2 4.8-1.6 0-3-.8-3.8-2.1"/>',
+  people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.5 19c.8-3.2 2.8-4.8 5.5-4.8s4.7 1.6 5.5 4.8"/><circle cx="17" cy="9.5" r="2.5"/><path d="M16.5 14.3c2.2.1 3.6 1.5 4.2 4.2"/>',
+  trash: '<path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l1 13h9l1-13"/>',
+  arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  arrowDown: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  arrowLeft: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  wand: '<path d="M4 20L15 9M13 7l4 4"/><path d="M17.5 3.5v3M16 5h3M20 9.5v2M19 10.5h2"/>',
+  cloud: '<path d="M7 18.5h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6-1.3A4.7 4.7 0 0 0 7 18.5z"/>',
+  logout: '<path d="M14 4.5H6.5v15H14M10 12h10M16.5 8.5L20 12l-3.5 3.5"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>',
+  external: '<path d="M14 4.5h5.5V10M19.5 4.5L11 13"/><path d="M17.5 14v5.5h-13v-13H10"/>',
+}
+
+export const icon = (name, className = '') => raw(`<svg class="icon ${className}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${paths[name] || ''}</svg>`)

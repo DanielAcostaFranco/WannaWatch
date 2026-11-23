@@ -1,91 +1,150 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, setMovieRating, tonightFitScore } from './recommendations.js'
+import { html, raw } from './lib/html.js'
+import { diverseRank, isExcluded, movieKey, pickTonight, tasteScore } from './recommendations.js'
+import { applySwipe, clearSeen, defaultState, migrateLegacy, normalize, setRating, setSeen, setWatchlist, togglePref, watchlistEntries } from './store.js'
+import { discoveryLanes, mapMovie } from './tmdb.js'
 
-const film = { tmdbId: 42, title: 'Past Lives', year: '2023', genre: 'Romance · Drama' }
-const emptyState = () => ({ decidedKeys: [], decided: [], saved: [], ratings: {}, exposures: {} })
+const film = (id, extra = {}) => ({ id, title: `Film ${id}`, year: '2020', genres: ['Drama'], poster: '/p.jpg', voteAverage: 7, voteCount: 500, popularity: 20, ...extra })
 
-test('rated and decided films are never offered again', () => {
-  const rated = emptyState()
-  rated.ratings[movieIdentity(film)] = 4
-  assert.equal(isExcluded(film, rated), true)
-  const demoRating = emptyState()
-  demoRating.ratings[movieTitleKey(film)] = 5
-  assert.equal(isExcluded(film, demoRating), true)
-
-  const decided = emptyState()
-  decided.decidedKeys.push(movieIdentity(film))
-  assert.equal(isExcluded(film, decided), true)
+test('swiped, saved and rated films never come back', () => {
+  const state = defaultState()
+  const a = film(1); const b = film(2); const c = film(3); const d = film(4)
+  applySwipe(state, a, 'pass')
+  applySwipe(state, b, 'want')
+  setRating(state, c, 4)
+  assert.equal(isExcluded(a, state), true)
+  assert.equal(isExcluded(b, state), true)
+  assert.equal(isExcluded(c, state), true)
+  assert.equal(isExcluded(d, state), false)
+  assert.equal(isExcluded({ ...d, poster: '' }, state), true, 'films without a poster are skipped')
+  assert.equal(isExcluded({ ...d, adult: true }, state), true)
 })
 
-test('a shown film rests for 30 days, including its demo or TMDB twin', () => {
-  const now = Date.UTC(2026, 9, 21)
-  const state = emptyState()
-  state.exposures[movieTitleKey(film)] = now - 29 * 86400000
-  assert.equal(isExcluded(film, state, now), true)
-  assert.equal(isExcluded({ ...film, tmdbId: undefined }, state, now), true)
-  assert.equal(isExcluded(film, state, now + 86400000), false)
+test('watchlist keeps full movie data so it survives reloads', () => {
+  const state = defaultState()
+  applySwipe(state, film(7, { title: 'Arrival' }), 'want')
+  const restored = normalize(JSON.parse(JSON.stringify(state)))
+  assert.deepEqual(watchlistEntries(restored).map(entry => entry.movie.title), ['Arrival'])
 })
 
-test('same title and year deduplicate demo and TMDB results', () => {
-  assert.equal(sameMovie(film, { title: 'Past Lives', year: '2023' }), true)
-  assert.equal(sameMovie(film, { title: 'Past Lives', year: '2024' }), false)
+test('two different films with the same title stay separate', () => {
+  const state = defaultState()
+  setWatchlist(state, film(10, { title: 'Dune', year: '1984' }), true)
+  setWatchlist(state, film(11, { title: 'Dune', year: '2021' }), true)
+  assert.equal(watchlistEntries(state).length, 2)
+  setWatchlist(state, film(10, { title: 'Dune', year: '1984' }), false)
+  assert.deepEqual(watchlistEntries(state).map(entry => entry.movie.year), ['2021'])
 })
 
-test('ranking mixes genres even when one genre scores slightly higher', () => {
+test('removing from the watchlist keeps the film out of the deck', () => {
+  const state = defaultState()
+  const movie = film(5)
+  setWatchlist(state, movie, true)
+  setWatchlist(state, movie, false)
+  assert.equal(state.library[movieKey(movie)], undefined)
+  assert.equal(isExcluded(movie, state), true)
+})
+
+test('changing a star rating replaces its taste signal instead of stacking it', () => {
+  const state = defaultState()
+  const movie = film(8, { genres: ['Comedy'] })
+  setRating(state, movie, 5)
+  assert.equal(state.genreWeights.Comedy, 2)
+  setRating(state, movie, 1)
+  assert.equal(state.genreWeights.Comedy, -2)
+  assert.equal(setRating(state, movie, 1), null, 'same rating is a no-op')
+  assert.equal(setRating(state, movie, 9), null, 'invalid rating is ignored')
+  assert.equal(state.genreWeights.Comedy, -2)
+  clearSeen(state, movie)
+  assert.equal(state.genreWeights.Comedy, 0)
+})
+
+test('switching a reaction undoes the previous genre signal', () => {
+  const state = defaultState()
+  const movie = film(9, { genres: ['Horror'] })
+  setSeen(state, movie, 'seen-like')
+  setSeen(state, movie, 'seen-dislike')
+  assert.equal(state.genreWeights.Horror, -2)
+})
+
+test('preference lists respect their limits', () => {
+  const state = defaultState()
+  for (const genre of ['Drama', 'Comedy', 'Horror', 'Action', 'War', 'Music']) assert.equal(togglePref(state, 'genres', genre), true)
+  assert.equal(togglePref(state, 'genres', 'Western'), false)
+  assert.equal(togglePref(state, 'genres', 'Drama'), true)
+  assert.equal(state.prefs.genres.includes('Drama'), false)
+})
+
+test('ranking mixes lead genres instead of stacking one', () => {
   const candidates = [
-    { title: 'Drama A', genre: 'Drama', score: 90 },
-    { title: 'Drama B', genre: 'Drama', score: 88 },
-    { title: 'Comedy A', genre: 'Comedy', score: 82 }
+    film(1, { genres: ['Drama'], score: 90 }),
+    film(2, { genres: ['Drama'], score: 88 }),
+    film(3, { genres: ['Comedy'], score: 82 }),
   ]
-  assert.deepEqual(diverseRank(candidates, movie => movie.score, [], 2).map(movie => movie.title), ['Drama A', 'Comedy A'])
+  assert.deepEqual(diverseRank(candidates, movie => movie.score).map(movie => movie.id), [1, 3, 2])
 })
 
-test('tonight prefers a favorite genre over a slightly higher public rating', () => {
-  const state = { ...emptyState(), preferences: { genres: ['Sci-fi'] }, genreWeights: {}, model: { samples: 0 } }
-  const favorite = { title: 'Arrival', year: '2016', genre: 'Sci-fi', vote_average: 7.9, vote_count: 1000 }
-  const popular = { title: 'Popular Drama', year: '2022', genre: 'Drama', vote_average: 8.5, vote_count: 2000 }
-  const score = movie => tonightFitScore(movie, state)
-  assert.equal(pickTonight([popular, favorite], state, null, score), favorite)
+test('a chosen genre outranks an otherwise identical film', () => {
+  const state = defaultState()
+  state.prefs.genres = ['Sci-Fi']
+  const scifi = film(1, { genres: ['Sci-Fi'] })
+  const western = film(2, { genres: ['Western'] })
+  // +16 for the chosen genre always beats the at-most-12-point exploration noise.
+  for (const seed of [0, 0.25, 0.5, 0.75, 0.99]) {
+    state.seed = seed
+    assert.ok(tasteScore(scifi, state) > tasteScore(western, state))
+  }
 })
 
-test('tonight uses learned taste and never repeats the visible or a previous pick', () => {
-  const state = { ...emptyState(), preferences: {}, genreWeights: { Comedy: 4, Horror: -4 }, model: { samples: 0 }, tonightHistory: [] }
-  const visible = { title: 'Current', year: '2020', genre: 'Comedy', vote_average: 8 }
-  const liked = { title: 'Something Funny', year: '2021', genre: 'Comedy', vote_average: 7 }
-  const disliked = { title: 'Scary Film', year: '2021', genre: 'Horror', vote_average: 9 }
-  const score = movie => tonightFitScore(movie, state)
-  assert.equal(pickTonight([visible, liked, disliked], state, visible, score), liked)
-  state.tonightHistory.push(movieTitleKey(liked))
-  assert.equal(pickTonight([visible, liked, disliked], state, visible, score), disliked)
+test('tonight prefers something you can stream and skips previous picks', () => {
+  const state = defaultState()
+  const streamable = film(1, { details: { runtime: 110, providers: { stream: [{ name: 'Netflix' }], rent: [], buy: [] } } })
+  const rentOnly = film(2, { voteAverage: 7.4, details: { runtime: 110, providers: { stream: [], rent: [{ name: 'Apple' }], buy: [] } } })
+  assert.equal(pickTonight([rentOnly, streamable], state).id, 1)
+  state.tonightHistory.push(movieKey(streamable))
+  assert.equal(pickTonight([rentOnly, streamable], state).id, 2)
 })
 
-test('tonight returns no pick when every candidate has already been rated', () => {
-  const state = emptyState()
-  state.ratings[movieIdentity(film)] = 5
-  assert.equal(pickTonight([film], state, null, () => 100), null)
+test('legacy prototype data is migrated', () => {
+  const state = migrateLegacy({
+    calibrated: true,
+    preferences: { genres: ['Sci-fi', 'Drama'], countries: ['France', 'Atlantis'], actors: ['Emma Stone'], directors: [], region: 'MX' },
+    ratings: { 'tmdb:42': 5, 'title:arrival:2016': 4 },
+    decidedKeys: ['tmdb:42', 'title:past lives:2023'],
+    saved: ['Arrival', 'Arrival'],
+    genreWeights: { 'Sci-fi': 3, Movie: 1 },
+  })
+  assert.equal(state.onboarded, true)
+  assert.deepEqual(state.prefs.genres, ['Sci-Fi', 'Drama'])
+  assert.deepEqual(state.prefs.countries, ['FR'])
+  assert.equal(state.prefs.region, 'MX')
+  assert.deepEqual(state.prefs.people, [{ id: null, name: 'Emma Stone', role: 'Actor' }])
+  assert.deepEqual(state.decided, ['tmdb:42'])
+  assert.equal(state.library['tmdb:42'].rating, 5)
+  assert.deepEqual(state.legacySavedTitles, ['Arrival'])
+  assert.deepEqual(state.genreWeights, { 'Sci-Fi': 3 })
 })
 
-test('rating a movie changes taste without advancing the current card', () => {
-  const state = { ...emptyState(), deckMovieKey: movieIdentity(film), ratingSignals: {}, genreWeights: {} }
-  assert.equal(setMovieRating(state, film, 5), true)
-  assert.equal(state.ratings[movieIdentity(film)], 5)
-  assert.equal(state.genreWeights.Romance, 2)
-  assert.equal(state.deckMovieKey, movieIdentity(film))
-  assert.equal(state.decidedKeys.length, 0)
+test('discovery honours the maximum rating and personal lanes', () => {
+  const lanes = discoveryLanes({ genres: ['Drama'], countries: ['KR'], people: [{ id: 137427, name: 'Denis Villeneuve' }], maxRating: 'PG-13' })
+  assert.deepEqual(lanes.map(lane => lane.id), ['popular', 'acclaimed', 'recent', 'genres', 'people', 'countries'])
+  for (const lane of lanes) {
+    assert.equal(lane.params['certification.lte'], 'PG-13')
+    assert.ok(lane.params['primary_release_date.lte'], 'unreleased films are excluded')
+  }
+  assert.equal(lanes.find(lane => lane.id === 'genres').params.with_genres, '18')
+  assert.equal(discoveryLanes({ genres: [], countries: [], people: [], maxRating: null })[0].params.certification_country, undefined)
 })
 
-test('changing stars replaces the previous signal instead of accumulating it', () => {
-  const state = { ...emptyState(), ratingSignals: {}, genreWeights: {} }
-  setMovieRating(state, film, 5)
-  setMovieRating(state, film, 1)
-  assert.equal(state.genreWeights.Romance, -2)
-  assert.equal(setMovieRating(state, film, 1), false)
-  assert.equal(state.genreWeights.Romance, -2)
+test('TMDB results map to app movies', () => {
+  const movie = mapMovie({ id: 1, title: 'Arrival', release_date: '2016-11-10', genre_ids: [878, 18, 9648, 12], poster_path: '/a.jpg', vote_average: 7.6 })
+  assert.equal(movie.year, '2016')
+  assert.deepEqual(movie.genres, ['Sci-Fi', 'Drama', 'Mystery'])
 })
 
-test('invalid star values leave the profile unchanged', () => {
-  const state = emptyState()
-  assert.equal(setMovieRating(state, film, 0), false)
-  assert.deepEqual(state.ratings, {})
+test('html template escapes untrusted text', () => {
+  const title = '<img src=x onerror=alert(1)>"'
+  assert.equal(String(html`<h2 title="${title}">${title}</h2>`), '<h2 title="&lt;img src=x onerror=alert(1)&gt;&quot;">&lt;img src=x onerror=alert(1)&gt;&quot;</h2>')
+  assert.equal(String(html`<p>${raw('<b>ok</b>')}${[1, 2]}${false}${null}</p>`), '<p><b>ok</b>12</p>')
 })

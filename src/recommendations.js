@@ -1,75 +1,85 @@
-const normalizedTitle = movie => (movie.title || '').trim().toLocaleLowerCase('en').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+import { predict } from './model.js'
 
-export const movieIdentity = movie => movie.tmdbId ? `tmdb:${movie.tmdbId}` : `title:${normalizedTitle(movie)}:${movie.year || ''}`
+export const movieKey = movie => `tmdb:${movie.id}`
 
-export const movieTitleKey = movie => `title:${normalizedTitle(movie)}:${movie.year || ''}`
+const ACTION_WEIGHT = { 'seen-like': 2, want: 1.5, pass: -0.5, 'seen-dislike': -2 }
+const clampWeight = value => Math.max(-5, Math.min(5, value))
 
-export const sameMovie = (a, b) => Boolean(a && b) && (a.tmdbId && b.tmdbId && a.tmdbId === b.tmdbId || normalizedTitle(a) === normalizedTitle(b) && String(a.year || '') === String(b.year || ''))
-
-export function isExcluded(movie, state, now = Date.now()) {
-  const key = movieIdentity(movie)
-  const title = normalizedTitle(movie)
-  if (movie.adult || state.decidedKeys?.includes(key) || state.decidedKeys?.includes(`title:${title}`)) return true
-  if (state.decided?.some(value => normalizedTitle({ title: value }) === title)) return true
-  if (state.saved?.some(value => normalizedTitle({ title: value }) === title)) return true
-  if (state.ratings?.[key] || state.ratings?.[movieTitleKey(movie)] || state.ratings?.[`title:${title}`]) return true
-  const exposure = state.exposures?.[key] || state.exposures?.[movieTitleKey(movie)]
-  return Boolean(exposure && now - exposure < 30 * 24 * 60 * 60 * 1000)
+// A film leaves the deck once the user has acted on it in any way (swipe, save, rating).
+export function isExcluded(movie, state) {
+  if (!movie || movie.adult || !movie.poster) return true
+  const key = movieKey(movie)
+  return state.decided.includes(key) || Boolean(state.library[key])
 }
 
-export function diverseRank(candidates, score, history = [], limit = candidates.length) {
+function stableNoise(key, seed) {
+  let hash = 0
+  const text = `${key}:${seed}`
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0
+  return Math.abs(hash % 1000) / 1000
+}
+
+// How well a movie fits this user's taste, roughly 0–100+.
+export function tasteScore(movie, state) {
+  const prefs = state.prefs
+  const genres = movie.genres || []
+  // Average (not sum) so films tagged with many genres don't automatically outrank focused ones.
+  const learnedGenres = genres.length ? (genres.reduce((sum, genre) => sum + (state.genreWeights[genre] || 0), 0) / genres.length) * 8 : 0
+  const chosenCount = genres.filter(genre => prefs.genres.includes(genre)).length
+  const chosenGenres = chosenCount ? 16 + (chosenCount - 1) * 5 : 0
+  const details = movie.details
+  const peopleIds = new Set((prefs.people || []).map(person => person.id))
+  const peopleMatch = details ? [...(details.cast || []).slice(0, 10), ...(details.directors || [])].filter(person => peopleIds.has(person.id)).length * 18 : 0
+  const countryMatch = details?.countries?.some(country => prefs.countries.includes(country)) ? 12 : 0
+  const quality = (movie.voteAverage || 0) * 2.2
+  const confidence = Math.min(8, Math.log10((movie.voteCount || 0) + 1) * 2)
+  const exploration = stableNoise(movieKey(movie), state.seed) * 12
+  const modelWeight = Math.min(0.6, (state.model.samples || 0) / 40)
+  const learned = modelWeight * (predict(state.model, movie) * 100 - 50)
+  return learnedGenres + chosenGenres + peopleMatch + countryMatch + quality + confidence + exploration + learned
+}
+
+// Greedy re-rank that penalises repeating the same lead genre back-to-back.
+export function diverseRank(candidates, score, recentGenres = [], limit = candidates.length) {
+  const scored = candidates.map(movie => ({ movie, score: score(movie) }))
   const selected = []
-  const remaining = [...candidates]
-  while (remaining.length && selected.length < limit) {
-    let bestIndex = 0
-    let bestScore = -Infinity
-    remaining.forEach((movie, index) => {
-      const genre = (movie.genre || '').split(' · ')[0]
-      const recent = [...history.slice(-4), ...selected].filter(item => (item.genre || '').split(' · ')[0] === genre).length
-      const value = score(movie) - recent * 15
-      if (value > bestScore) { bestScore = value; bestIndex = index }
+  while (scored.length && selected.length < limit) {
+    const window = [...recentGenres.slice(-3), ...selected.slice(-3).map(movie => movie.genres?.[0])]
+    let best = 0
+    let bestValue = -Infinity
+    scored.forEach((item, index) => {
+      const repeats = window.filter(genre => genre && genre === item.movie.genres?.[0]).length
+      const value = item.score - repeats * 12
+      if (value > bestValue) { bestValue = value; best = index }
     })
-    selected.push(remaining.splice(bestIndex, 1)[0])
+    selected.push(scored.splice(best, 1)[0].movie)
   }
   return selected
 }
 
-export function tonightFitScore(movie, state, modelProbability = 0.5) {
-  const preferences = state.preferences || {}
-  const genres = (movie.genre || '').split(' · ').filter(Boolean)
-  const favoriteGenres = genres.filter(genre => preferences.genres?.includes(genre)).length * 18
-  const learnedGenres = genres.reduce((total, genre) => total + Math.max(-5, Math.min(5, state.genreWeights?.[genre] || 0)), 0) * 6
-  const favoriteActors = (movie.actors || []).filter(actor => preferences.actors?.includes(actor)).length * 20
-  const favoriteDirectors = (movie.directors || []).filter(director => preferences.directors?.includes(director)).length * 24
-  const favoriteCountries = (movie.countries || []).some(country => preferences.countries?.includes(country)) ? 10 : 0
-  const modelConfidence = Math.min(1, (state.model?.samples || 0) / 15)
-  const learnedFit = (modelProbability - 0.5) * 60 * modelConfidence
-  const quality = Number(movie.vote_average || movie.match / 10 || 0) * 2
-  const voteConfidence = Math.min(6, Math.log10((movie.vote_count || 1) + 1) * 2)
-  const streaming = (movie.providers || []).length ? 6 : 0
-  return favoriteGenres + learnedGenres + favoriteActors + favoriteDirectors + favoriteCountries + learnedFit + quality + voteConfidence + streaming
+// "Movie for tonight" favours strong taste fit, quality, and something you can actually stream.
+export function tonightScore(movie, state) {
+  const streamable = movie.details?.providers?.stream?.length ? 25 : 0
+  const runtime = movie.details?.runtime || 0
+  const reasonableLength = runtime && runtime <= 150 ? 6 : 0
+  return tasteScore(movie, state) + streamable + reasonableLength
 }
 
-export function pickTonight(candidates, state, visible, score, now = Date.now()) {
-  const history = state.tonightHistory || []
+export function pickTonight(candidates, state) {
   return candidates
-    .filter(movie => !isExcluded(movie, state, now) && !sameMovie(movie, visible) && !history.includes(movieIdentity(movie)) && !history.includes(movieTitleKey(movie)))
-    .sort((a, b) => score(b) - score(a) || movieTitleKey(a).localeCompare(movieTitleKey(b)))[0] || null
+    .filter(movie => !isExcluded(movie, state) && !state.tonightHistory.includes(movieKey(movie)))
+    .map(movie => ({ movie, score: tonightScore(movie, state) }))
+    .sort((a, b) => b.score - a.score || a.movie.id - b.movie.id)[0]?.movie || null
 }
 
-export function setMovieRating(state, movie, value) {
-  if (!movie || !Number.isInteger(value) || value < 1 || value > 5) return false
-  const key = movieIdentity(movie)
-  state.ratings ||= {}
-  if (state.ratings[key] === value) return false
-  state.ratingSignals ||= {}
-  state.genreWeights ||= {}
-  const previousSignal = state.ratingSignals[key] || 0
-  const nextSignal = value - 3
-  state.ratings[key] = value
-  state.ratingSignals[key] = nextSignal
-  ;(movie.genre || '').split(' · ').filter(Boolean).forEach(genre => {
-    state.genreWeights[genre] = Math.max(-5, Math.min(5, (state.genreWeights[genre] || 0) + nextSignal - previousSignal))
-  })
-  return true
+export function learnGenres(state, movie, delta) {
+  for (const genre of movie.genres || []) state.genreWeights[genre] = clampWeight((state.genreWeights[genre] || 0) + delta)
+}
+
+export const actionWeight = action => ACTION_WEIGHT[action] || 0
+
+// Star ratings replace (not stack) their previous taste signal.
+export function ratingDelta(previous, next) {
+  const signal = value => (value ? value - 3 : 0)
+  return signal(next) - signal(previous)
 }

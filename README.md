@@ -1,37 +1,54 @@
 # WannaWatch
 
-A dark, cinematic MVP prototype for personalized movie discovery.
+Swipe to discover movies you'll love, see where to stream them, and keep a watchlist. A mobile-first web app with an iOS-native look (light and dark mode). It can be added to the iPhone home screen and runs full-screen like a native app.
 
 ## Run locally
 
 ```bash
 npm install
+cp .env.example .env.local   # then add your TMDB token
 npm run dev
 ```
 
-The prototype currently uses local state in `localStorage` so the onboarding flow, swipes, and watchlist work without a backend. TMDB/Supabase endpoints can be connected behind the data functions in `src/main.js` as the next implementation step.
+```bash
+npm test        # unit tests (recommendations, storage, TMDB proxy)
+npm run build   # production build in dist/
+```
+
+## How it works
+
+- **Discover**: a card deck built from several TMDB "lanes" (popular, acclaimed, recent, your genres, your favourite people, your countries). Swipe right to add to the watchlist, left to pass, up if you've seen it and loved it, down if you've seen it and didn't. The buttons and arrow keys do the same, and ⌘Z / the undo button reverses the last action.
+- **Tonight**: picks one film that fits your taste and is streamable in your region.
+- **Movie sheet**: tap a card or any list row for the trailer, where to stream, rent, or buy, cast, a review, and your own rating.
+- **Watchlist**: "To Watch" and "Watched" lists that keep full movie data on the device.
+- **Profile**: genres, actors and directors, countries, streaming region, and a maximum US rating. These shape which films the deck fetches.
+
+Personalisation combines your explicit preferences, learned genre weights, and a small online logistic-regression model (`src/model.js`) trained on every swipe and rating. Everything is stored in `localStorage` (`wannawatch-v2`). Data from the earlier prototype (`wannawatch-state`) is migrated automatically on first load.
+
+### Code layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/main.js` | App controller: state, rendering, gestures, data loading |
+| `src/store.js` | Persistent state, migrations, and all library mutations |
+| `src/recommendations.js`, `src/model.js` | Ranking, exclusion, Tonight pick, taste model |
+| `src/tmdb.js` | TMDB client (via `/api/tmdb`), mapping, provider links |
+| `src/supabase.js` | Optional sign-in and sync |
+| `src/views/*` | Screens (HTML templates, auto-escaped via `src/lib/html.js`) |
+| `api/tmdb.js` | Serverless TMDB proxy (Vercel function, also used by the Vite dev server) |
 
 ## TMDB
 
-Copy `.env.example` to `.env.local`, add your TMDB Read Access Token, and restart the dev server:
+Set `TMDB_READ_ACCESS_TOKEN` (or `TMDB_API_KEY`) in `.env.local` for development, and in your Vercel project's environment variables for production. The browser only ever calls `/api/tmdb`. The proxy adds the token on the server and only allows the paths and query parameters the app uses. Never give the token a `VITE_` prefix in Vercel. Older `.env.local` files using `VITE_TMDB_READ_ACCESS_TOKEN` still work locally but should be renamed.
 
-```bash
-cp .env.example .env.local
-npm run dev
-```
+The proxy is public. Add rate limiting before opening it to heavy traffic.
 
-For Vercel, set `TMDB_READ_ACCESS_TOKEN` in the project's Production environment variables and redeploy. The `api/tmdb.js` function calls TMDB with the token; the browser calls only `/api/tmdb`. Never set the token with a `VITE_` prefix in Vercel. The Vite dev server runs the same API function locally. Older local `.env.local` files using `VITE_TMDB_READ_ACCESS_TOKEN` still work for development, but should be renamed to `TMDB_READ_ACCESS_TOKEN` when convenient.
+## Accounts (optional)
 
-The frontend ranks TMDB discovery results using unseen filtering, genre affinity learned from ratings, vote score, and popularity. The API endpoint is public and allows only the TMDB routes used by this app; add rate limiting or user-based quotas before opening it to heavy public traffic.
+The app works fully without an account. If `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (or `VITE_SUPABASE_PUBLISHABLE_KEY`) are set, Profile shows **Sign In** (Google or an email magic link). Signing in merges the watchlist, ratings, and preferences in both directions.
 
-## Personalization model
+Apply the migrations in `supabase/migrations/` in order. **`002_sync_fixes.sql` is required**: without it, signed-in users can't write to the `movies` table, and every watchlist sync fails. For Google sign-in, add your site URL (and `http://localhost:5173` for development) to the Supabase Auth redirect URLs.
 
-WannaWatch now includes a lightweight online logistic-ranking model in the frontend. It learns from calibration swipes, watchlist actions, and explicit ratings, then combines the learned prediction with the existing TMDB/genre score. The model uses movie genres, TMDB rating, popularity, and release recency as features. Its weights are stored inside the existing `wannawatch-state` local storage record, so it works without a backend and has a cold-start fallback while the user has little data.
+## Mobile (Expo)
 
-This is an intentionally small first ML model. When there are enough authenticated users, the next production step is to copy these events to Supabase, train a shared model on the server, and return ranked recommendations from an API.
-
-## Supabase
-
-Run `supabase/migrations/001_initial_schema.sql` in the Supabase SQL Editor, then add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to `.env.local`. The app will keep working with local storage until those values are configured, then sync profiles, swipes, and watchlist entries for authenticated users.
-
-For newer Supabase projects, use `VITE_SUPABASE_PUBLISHABLE_KEY` instead of the legacy anon key.
+`mobile/` contains an early Expo prototype that still uses demo data. The web app is the current product.

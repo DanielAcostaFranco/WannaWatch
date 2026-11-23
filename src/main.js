@@ -1,307 +1,775 @@
 import './style.css'
-import { supabase, isSupabaseConfigured, syncProfile, recordInteraction, addToWatchlist, upsertMovie } from './supabase.js'
-import { diverseRank, isExcluded, movieIdentity, movieTitleKey, pickTonight, sameMovie, setMovieRating, tonightFitScore } from './recommendations.js'
+import { CALIBRATION_TARGET, MAX_RATINGS } from './constants.js'
+import { html } from './lib/html.js'
+import { icon } from './lib/icons.js'
+import { emptyModel } from './model.js'
+import { diverseRank, isExcluded, movieKey, pickTonight, tasteScore } from './recommendations.js'
+import {
+  applySwipe, clearSeen, clearStorage, defaultState, libraryEntry, loadState, persist,
+  setRating, setSeen, setWatchlist, togglePref,
+} from './store.js'
+import {
+  currentUser, fullSync, isSupabaseConfigured, pushChange, pushProfile, signInWithEmail,
+  signInWithGoogle, signOut, watchAuth,
+} from './supabase.js'
+import { discoverPage, discoveryLanes, movieById, movieDetails, searchMovies, searchPeople, snapshot, trending } from './tmdb.js'
+import { discoverScreen } from './views/discover.js'
+import { libraryScreen, searchResults, searchScreen } from './views/lists.js'
+import { onboardingScreen } from './views/onboarding.js'
+import { peopleResults, profileScreen, signInSheet } from './views/profile.js'
+import { movieSheet, sheetFrame } from './views/sheet.js'
 
-const demoMovies = [
-  { title: 'The Green Knight', year: '2021', runtime: '2h 10m', genre: 'Fantasy · Drama', match: 96, trailer: 'sS6ksY8xWCY', image: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=900&q=85', blurb: 'A fearless quest through a land of myth, temptation, and strange beauty.', tint: '#18262a' },
-  { title: 'Past Lives', year: '2023', runtime: '1h 46m', genre: 'Romance · Drama', match: 93, trailer: 'kA244xewjcI', image: 'https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=900&q=85', blurb: 'Two childhood friends reunite for one week in New York, and everything is left unsaid.', tint: '#362927' },
-  { title: 'Perfect Days', year: '2023', runtime: '2h 4m', genre: 'Drama · Slice of life', match: 91, trailer: 'QzZBbX5A1FA', image: 'https://images.unsplash.com/photo-1500534623283-312aade485b7?auto=format&fit=crop&w=900&q=85', blurb: 'A quiet portrait of finding wonder in the rhythm of an ordinary life.', tint: '#272c1f' },
-  { title: 'The Worst Person in the World', year: '2021', runtime: '2h 8m', genre: 'Comedy · Drama', match: 89, trailer: 'nPZ7zD5z5X8', image: 'https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=900&q=85', blurb: 'Four years in the life of a young woman navigating the troubled waters of love and career.', tint: '#342629' },
-  { title: 'Moonlight', year: '2016', runtime: '1h 51m', genre: 'Drama', match: 87, trailer: '9NJj12tJzqc', image: 'https://images.unsplash.com/photo-1519681393784-d120267933ba?auto=format&fit=crop&w=900&q=85', blurb: 'A tender, three-part story about identity, family, and the search for connection.', tint: '#1b2841' },
-  { title: 'Columbus', year: '2017', runtime: '1h 44m', genre: 'Drama · Indie', match: 86, trailer: '1eO0xL5cY3A', image: 'https://images.unsplash.com/photo-1497366754035-f200968a6e72?auto=format&fit=crop&w=900&q=85', blurb: 'Two people stranded in a small town find a brief, beautiful understanding.', tint: '#202d2e' },
-  { title: 'Arrival', year: '2016', runtime: '1h 56m', genre: 'Sci-fi · Thoughtful', match: 84, trailer: 'tFMo3UJ4B4g', image: 'https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=900&q=85', blurb: 'A linguist works to communicate with visitors from beyond the stars.', tint: '#202934' },
-  { title: 'Parasite', year: '2019', runtime: '2h 12m', genre: 'Thriller · Drama', match: 83, trailer: 'SEUXfv87Wpk', image: 'https://images.unsplash.com/photo-1487958449943-2429e8be8625?auto=format&fit=crop&w=900&q=85', blurb: 'A darkly funny collision between two families on opposite sides of the social ladder.', tint: '#292e24' },
-  { title: 'Whiplash', year: '2014', runtime: '1h 47m', genre: 'Drama · Music', match: 81, trailer: '7d_jQycdQGo', image: 'https://images.unsplash.com/photo-1516280440614-37939bbacd81?auto=format&fit=crop&w=900&q=85', blurb: 'An ambitious drummer enters a ruthless conservatory where excellence has a price.', tint: '#38231f' },
-  { title: 'Spirited Away', year: '2001', runtime: '2h 5m', genre: 'Animation · Fantasy', match: 80, trailer: 'ByXuk9QqQkk', image: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=900&q=85', blurb: 'A young girl enters a world ruled by gods, witches, and spirits.', tint: '#213127' },
-]
-const movies = [...demoMovies]
-const tmdbGenres = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Sci-fi', 53: 'Thriller', 10752: 'War', 37: 'Western' }
-const prefOptions = { genres: ['Drama', 'Comedy', 'Thriller', 'Sci-fi', 'Romance', 'Fantasy', 'Animation', 'Documentary', 'Action', 'Horror'], countries: ['United States', 'United Kingdom', 'France', 'South Korea', 'Japan', 'Mexico', 'Spain', 'Italy'], actors: ['Emma Stone', 'Daniel Kaluuya', 'Florence Pugh', 'Oscar Isaac', 'Saoirse Ronan', 'Dev Patel', 'Tilda Swinton', 'Joaquin Phoenix'], directors: ['Greta Gerwig', 'Denis Villeneuve', 'Bong Joon Ho', 'Sofia Coppola', 'Jordan Peele', 'Hayao Miyazaki', 'Christopher Nolan', 'Celine Song'] }
-const limits = { genres: 5, countries: 5, actors: 10, directors: 10 }
-let state = { view: 'discover', saved: [], disliked: [], decided: [], decidedKeys: [], exposures: {}, recentShown: [], deckMovieKey: null, refined: [], ratings: {}, ratingSignals: {}, discoverySeed: Math.random(), calibrationIndex: 0, calibrated: false, trailerOpen: false, readMoreTitle: null, tonightPickTitle: null, tonightHistory: [], focusedMovieTitle: null, tutorialSeen: false, onboardingStage: 'preferences', prefStep: 0, preferences: { genres: [], countries: [], actors: [], directors: [], region: 'US', ratings: ['G', 'PG', 'PG-13', 'R'], cleanMovies: false }, expandedPrefs: {}, personSearch: { actors: '', directors: '' }, personResults: { actors: [], directors: [] }, genreWeights: {}, model: { weights: {}, bias: 0, samples: 0 }, searchQuery: '', searchResults: [] }
-try { state = { ...state, ...JSON.parse(localStorage.getItem('wannawatch-state') || '{}') } } catch {}
-state.decided ||= []; state.decidedKeys ||= []; state.refined ||= []; state.ratings ||= {}; state.ratingSignals ||= {}; state.discoverySeed ||= Math.random(); state.preferences ||= { genres: [], countries: [], actors: [], directors: [], region: 'US', ratings: ['G', 'PG', 'PG-13', 'R'], cleanMovies: false }
-state.model ||= { weights: {}, bias: 0, samples: 0 }; if (state.model.version !== 2) state.model = { version: 2, weights: {}, bias: 0, samples: 0 }; state.model.weights ||= {}; state.model.samples ||= 0
-state.expandedPrefs ||= {}; state.personSearch ||= { actors: '', directors: '' }; state.personResults ||= { actors: [], directors: [] }
-state.tonightHistory ||= []
-state.exposures ||= {}; state.recentShown ||= []
-let swipeStart = null; let feedbackLock = false; let authUser = null; let authLoading = isSupabaseConfigured; let authError = ''; let magicLinkSent = false; let searchLoading = false; let personSearchLoading = false; let catalogLoading = false; let catalogPage = 0; let tonightLoading = false; let tmdbCatalogReady = false
-const app = document.querySelector('#app'); const icons = { spark: '✦' }
-const gestureIcons = {
-  want: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11v17l-5.5-3.7-5.5 3.7z"/><path d="M12 7v6M9 10h6"/></svg>',
-  pass: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
-  'seen-like': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 5.7a5.4 5.4 0 0 0-7.7 0L12 6.8l-1.1-1.1a5.4 5.4 0 0 0-7.7 7.7L12 22l8.8-8.6a5.4 5.4 0 0 0 0-7.7z"/></svg>',
-  'seen-dislike': '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3v11M7 14H4.8A2.8 2.8 0 0 1 2 11.2l1.2-5.4A3.6 3.6 0 0 1 6.7 3H17v11h-4l-1 5.1a2 2 0 0 1-2 1.6c-.9 0-1.7-.7-1.7-1.6V14zM17 3h4v11h-4"/></svg>'
+// ---------------------------------------------------------------- state
+
+let state = loadState()
+const appRoot = document.querySelector('#app')
+const sheetRoot = document.querySelector('#sheet')
+const toastRoot = document.querySelector('#toast')
+
+const ui = {
+  tab: 'discover',
+  profilePage: null,
+  librarySegment: 'watchlist',
+  sheet: null,
+  undo: [],
+  tonightLoading: false,
+  search: { query: '', results: null, loading: false, error: '', token: 0 },
+  trending: { items: null, error: '' },
+  people: { query: '', results: null, loading: false, error: '', token: 0 },
+  signin: { busy: false, sent: false, error: '' },
+  syncing: false,
+  lastTopKey: null,
 }
-const saveState = () => localStorage.setItem('wannawatch-state', JSON.stringify(state)); const truncate = (text, max = 125) => (text || '').length > max ? `${text.slice(0, max).trimEnd()}…` : (text || '')
-const movieKey = movieIdentity
-const stableNoise = movie => { let hash = 0; const text = `${movieKey(movie)}:${state.discoverySeed}`; for (let i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0; return Math.abs(hash % 1000) / 1000 }
-const catalogMovies = () => tmdbCatalogReady ? movies.filter(movie => movie.tmdbId) : movies
-const availableMovies = () => {
-  const ranked = diverseRank(catalogMovies().filter(movie => !isExcluded(movie, state)), recommendationScore, state.recentShown, 40)
-  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.saved.includes(movie.title))
-  return pinned ? [pinned, ...ranked] : ranked
-}
-function currentMovie() {
-  const focused = state.focusedMovieTitle && movies.find(movie => movie.title === state.focusedMovieTitle)
-  if (focused) return focused
-  const pinned = state.deckMovieKey && catalogMovies().find(movie => movieKey(movie) === state.deckMovieKey && !state.decidedKeys.includes(movieKey(movie)) && !state.saved.includes(movie.title))
-  if (pinned) return pinned
-  const next = availableMovies()[0] || null
-  if (next) { state.deckMovieKey = movieKey(next); state.exposures[state.deckMovieKey] = Date.now(); state.exposures[movieTitleKey(next)] = Date.now(); state.recentShown.push({ title: next.title, genre: next.genre }); state.recentShown = state.recentShown.slice(-10); saveState() }
-  return next
-}
-const movieThemes = { Drama: ['#c94e45', '#2b0e12', '#100608'], Comedy: ['#e7a23b', '#30200a', '#100b04'], Thriller: ['#7d6bd6', '#17102f', '#080510'], 'Sci-fi': ['#4ea7d8', '#0c2635', '#061016'], Romance: ['#e56b9a', '#321022', '#11060c'], Fantasy: ['#8e70d8', '#1d1238', '#090510'], Animation: ['#53c7a6', '#0c3028', '#05120f'], Documentary: ['#8cae82', '#182818', '#090e09'], Action: ['#df5f3f', '#32130d', '#100604'], Horror: ['#b33a54', '#260a16', '#0d0308'] }
-function applyMovieTheme() { app.style.setProperty('--theme-accent', '#e50914'); app.style.setProperty('--theme-glow', '#3b0b0f'); app.style.setProperty('--theme-deep', '#080506') }
-function movieFeatures(movie) {
-  const genres = (movie.genre || '').split(' · ').filter(Boolean)
-  const year = Number(movie.year) || 2000
-  const currentYear = new Date().getFullYear()
-  const features = { rating: Math.min(1, Number(movie.vote_average || movie.match / 10 || 0) / 10), popularity: Math.min(1, Math.log1p(Number(movie.popularity || 0)) / 8), recency: Math.max(0, 1 - (currentYear - year) / 80) }
-  genres.forEach(genre => { features[`genre:${genre}`] = 1 })
-  ;(movie.countries || []).forEach(country => { features[`country:${country}`] = 1 })
-  ;(movie.actors || []).slice(0, 5).forEach(actor => { features[`actor:${actor}`] = 1 })
-  ;(movie.directors || []).forEach(director => { features[`director:${director}`] = 1 })
-  return features
-}
-function sigmoid(value) { return 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, value)))) }
-function modelPrediction(movie) {
-  const features = movieFeatures(movie)
-  const total = Object.entries(features).reduce((sum, [key, value]) => sum + value * (state.model.weights[key] || 0), state.model.bias || 0)
-  return sigmoid(total)
-}
-function trainModel(movie, label) {
-  if (!movie || label === null || label === undefined) return
-  const features = movieFeatures(movie)
-  const prediction = modelPrediction(movie)
-  const error = Number(label) - prediction
-  const learningRate = 0.12 / Math.sqrt(1 + (state.model.samples || 0) / 25)
-  Object.entries(features).forEach(([key, value]) => { state.model.weights[key] = Math.max(-3, Math.min(3, (state.model.weights[key] || 0) * (1 - learningRate * 0.003) + learningRate * error * value)) })
-  state.model.bias = Math.max(-3, Math.min(3, (state.model.bias || 0) + learningRate * error))
-  state.model.samples = (state.model.samples || 0) + 1
-}
-function learnedScore(movie) { return modelPrediction(movie) * 100 }
-function recommendationScore(movie) { const genres = (movie.genre || '').split(' · '); const prefs = state.preferences || {}; const learned = genres.reduce((n, g) => n + (state.genreWeights?.[g] || 0), 0) * 5; const explicitGenres = genres.reduce((n, g) => n + (prefs.genres?.includes(g) ? 16 : 0), 0); const countryMatch = (movie.countries || []).some(country => prefs.countries?.includes(country)) ? 18 : 0; const actorMatches = (movie.actors || []).filter(actor => prefs.actors?.includes(actor)).length; const directorMatches = (movie.directors || []).filter(director => prefs.directors?.includes(director)).length; const peopleMatch = actorMatches * 14 + directorMatches * 20; const quality = (movie.vote_average || movie.match / 10 || 0) * 2.2; const confidence = Math.min(8, Math.log10((movie.vote_count || 1) + 1) * 2); const exploration = stableNoise(movie) * 12; const baseline = learned + explicitGenres + countryMatch + peopleMatch + quality + confidence + exploration; const mlConfidence = Math.min(0.55, (state.model.samples || 0) / 40); return baseline + mlConfidence * (learnedScore(movie) - 50) }
-function learnFrom(movie, action) { state.genreWeights ||= {}; const delta = { 'seen-like': 3, want: 1, pass: -1, 'seen-dislike': -3, like: 2, dislike: -2 }[action] || 0; (movie.genre || '').split(' · ').forEach(g => { state.genreWeights[g] = Math.max(-5, Math.min(5, (state.genreWeights[g] || 0) + delta)) }) }
-function modelLabel(action) { return ['seen-like', 'want', 'like'].includes(action) ? 1 : ['pass', 'seen-dislike', 'dislike'].includes(action) ? 0 : null }
-async function movieForTonight() {
-  const visible = currentMovie()
-  const score = movie => tonightFitScore(movie, state, modelPrediction(movie))
-  const candidates = () => catalogMovies().filter(movie => !isExcluded(movie, state) && !sameMovie(movie, visible) && !state.tonightHistory.includes(movieKey(movie)) && !state.tonightHistory.includes(movieTitleKey(movie)))
-  if (!candidates().length) await loadTMDBMovies()
-  const shortlist = candidates().sort((a, b) => score(b) - score(a)).slice(0, 8)
-  await Promise.all(shortlist.map(enrichProviders))
-  return pickTonight(shortlist, state, visible, score)
-}
-function tmdbUrl(path, params = {}) { const query = new URLSearchParams({ path, language: 'en-US', region: state.preferences?.region || 'US', include_adult: 'false', ...params }); return `/api/tmdb?${query}` }
-function mapMovie(movie) { return { tmdbId: movie.id, adult: movie.adult === true, title: movie.title, year: (movie.release_date || '').slice(0, 4), runtime: 'Feature film', genre: (movie.genre_ids || []).slice(0, 3).map(id => tmdbGenres[id]).filter(Boolean).join(' · ') || 'Movie', countries: movie.countries || [], actors: movie.actors || [], directors: movie.directors || [], popularity: movie.popularity || 0, match: Math.min(99, Math.round((movie.vote_average || 0) * 10)), vote_average: movie.vote_average || 0, vote_count: movie.vote_count || 0, trailer: '', providers: [], providerLink: '', review: '', detailsLoaded: false, image: movie.poster_path ? `https://image.tmdb.org/t/p/w780${movie.poster_path}` : demoMovies[0].image, blurb: movie.overview || 'A film selected for your personal discovery queue.', tint: '#202526' } }
-function directProviderUrl(providerName, title, fallback) {
-  const name = providerName.toLowerCase()
-  const query = encodeURIComponent(title)
-  if (name.includes('netflix')) return `https://www.netflix.com/search?q=${query}`
-  if (name.includes('amazon') || name.includes('prime video')) return `https://www.primevideo.com/search/ref=atv_nb_sr?phrase=${query}`
-  if (name.includes('disney')) return `https://www.disneyplus.com/search?q=${query}`
-  if (name.includes('hulu')) return `https://www.hulu.com/search?q=${query}`
-  if (name.includes('max') || name.includes('hbo')) return `https://play.max.com/search?q=${query}`
-  if (name.includes('apple')) return `https://tv.apple.com/us/search?term=${query}`
-  if (name.includes('paramount')) return `https://www.paramountplus.com/search/?q=${query}`
-  if (name.includes('peacock')) return `https://www.peacocktv.com/search?q=${query}`
-  if (name.includes('starz')) return `https://www.starz.com/us/en/browse/search?q=${query}`
-  if (name.includes('tubi')) return `https://tubitv.com/search/${query}`
-  if (name.includes('youtube')) return `https://www.youtube.com/results?search_query=${query}%20movie`
-  if (name.includes('philo')) return `https://www.philo.com/search?q=${query}`
-  if (name.includes('crunchyroll')) return `https://www.crunchyroll.com/search?q=${query}`
-  if (name.includes('plex')) return `https://watch.plex.tv/search?q=${query}`
-  return fallback
-}
-async function enrichProviders(movie) {
-  if (!movie.tmdbId || movie.detailsLoading || movie.detailsLoaded) return
-  movie.detailsLoading = true
-  try {
-    const paths = ['watch/providers', 'videos', 'reviews', '', 'credits']
-    const responses = await Promise.all(paths.map(path => fetch(tmdbUrl(`/movie/${movie.tmdbId}${path ? `/${path}` : ''}`))))
-    if (responses.some(response => !response.ok)) return
-    const [data, videos, reviews, details, credits] = await Promise.all(responses.map(response => response.json()))
-    const region = data.results?.[state.preferences?.region || 'US']
-    movie.providerLink = region?.link || `https://www.themoviedb.org/movie/${movie.tmdbId}/watch?locale=${state.preferences?.region || 'US'}`
-    movie.providers = [...(region?.flatrate || []), ...(region?.free || []), ...(region?.ads || [])].slice(0, 4).map(p => ({ name: p.provider_name, logo: p.logo_path ? `https://image.tmdb.org/t/p/w92${p.logo_path}` : '', link: directProviderUrl(p.provider_name, movie.title, movie.providerLink) }))
-    movie.trailer = (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer' && v.official)?.key || (videos.results || []).find(v => v.site === 'YouTube' && v.type === 'Trailer')?.key || ''
-    movie.review = (reviews.results || []).find(review => review.content?.trim())?.content?.replace(/\s+/g, ' ').trim() || ''
-    movie.countries = (details.production_countries || []).map(country => country.name)
-    movie.actors = (credits.cast || []).slice(0, 12).map(person => person.name)
-    movie.directors = (credits.crew || []).filter(person => person.job === 'Director').map(person => person.name)
-    movie.popularity = details.popularity || movie.popularity || 0
-    movie.detailsLoaded = true
-  } catch {} finally { movie.detailsLoading = false }
-}
-async function loadTMDBMovies() {
-  if (catalogLoading) return
-  catalogLoading = true
-  try {
-    const preferredGenreIds = Object.entries(tmdbGenres).filter(([, name]) => state.preferences?.genres?.includes(name)).map(([id]) => id).join('|')
-    const offset = catalogPage++ * 2
-    const requests = [
-      ...[1, 2, 3].map(page => ({ sort_by: 'popularity.desc', page: page + offset })),
-      ...[1, 2].map(page => ({ sort_by: 'vote_average.desc', page: page + offset, 'vote_count.gte': '250' })),
-      ...[1, 2].map(page => ({ sort_by: 'primary_release_date.desc', page: page + offset })),
-      ...(preferredGenreIds ? [1, 2].map(page => ({ sort_by: 'popularity.desc', page: page + offset, with_genres: preferredGenreIds })) : [])
-    ]
-    const pages = await Promise.all(requests.map(params => fetch(tmdbUrl('/discover/movie', { 'vote_count.gte': '75', ...params, page: String(params.page) })).then(response => response.ok ? response.json() : { results: [] })))
-    const remote = pages.flatMap(page => page.results || []).filter(movie => !movie.adult && movie.poster_path).map(mapMovie)
-    remote.forEach(movie => {
-      const old = movies.findIndex(existing => sameMovie(existing, movie))
-      if (old < 0) { movies.push(movie); return }
-      const previous = movies[old]
-      if (state.deckMovieKey === movieKey(previous)) state.deckMovieKey = movieKey(movie)
-      movies[old] = previous.detailsLoaded ? { ...movie, providers: previous.providers, providerLink: previous.providerLink, trailer: previous.trailer, review: previous.review, countries: previous.countries, actors: previous.actors, directors: previous.directors, detailsLoaded: true } : { ...previous, ...movie }
-    })
-    if (remote.length && !tmdbCatalogReady) {
-      tmdbCatalogReady = true
-      if (state.deckMovieKey && !catalogMovies().some(movie => movieKey(movie) === state.deckMovieKey)) state.deckMovieKey = null
-      render()
-    } else if (document.querySelector('.empty-page') || (!state.calibrated && document.querySelector('.calibration-deck'))) render()
-  } catch (error) { console.warn('TMDB unavailable; using demo catalog.', error) }
-  finally { catalogLoading = false }
-}
-function maybeRefillCatalog() { if (availableMovies().length < 12) void loadTMDBMovies() }
-async function searchTMDB(query) { if (!query.trim()) return; searchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/movie', { query: query.trim(), page: '1' })); if (!response.ok) throw new Error('Movie search unavailable'); state.searchResults = (await response.json()).results.filter(m => !m.adult).slice(0, 12).map(mapMovie); await Promise.all(state.searchResults.map(enrichProviders)); saveState() } catch { state.searchResults = [] } finally { searchLoading = false; render() } }
-async function searchPeople(type) { const query = state.personSearch[type]?.trim(); if (!query) return; personSearchLoading = true; render(); try { const response = await fetch(tmdbUrl('/search/person', { query, page: '1' })); if (!response.ok) throw new Error('People search unavailable'); const data = await response.json(); state.personResults[type] = (data.results || []).filter(person => person.name).slice(0, 8).map(person => ({ id: person.id, name: person.name, department: person.known_for_department || type.slice(0, -1) })); saveState() } catch { state.personResults[type] = [] } finally { personSearchLoading = false; render() } }
-function header() { return `<header class="topbar"><button class="brand" data-view="discover" aria-label="WannaWatch home"><img class="brand-logo-mark" src="/assets/wannawatch-mark.png" alt=""><img class="brand-wordmark" src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></button><nav><button class="nav-btn ${state.view === 'discover' ? 'active' : ''}" data-view="discover">Discover</button><button class="nav-btn ${state.view === 'search' ? 'active' : ''}" data-view="search">Search</button><button class="nav-btn ${state.view === 'watchlist' ? 'active' : ''}" data-view="watchlist">Watchlist <span class="count">${state.saved.length}</span></button></nav><button class="movie-tonight" data-action="movie-tonight"><span class="tonight-icon" aria-hidden="true"></span><span>Movie for tonight</span></button></header>` }
-function providerClass(name) { return `provider-${String(name || 'service').toLowerCase().replace(/[^a-z0-9]+/g, '-')}` }
-function providerLinks(movie) { return (movie.providers || []).map(p => typeof p === 'string' ? { name: p, link: movie.providerLink || `https://www.themoviedb.org/movie/${movie.tmdbId || ''}/watch?locale=${state.preferences?.region || 'US'}` } : p) }
-function card(movie) {
-  const expanded = state.readMoreTitle === movie.title
-  const providers = providerLinks(movie)
+
+const known = new Map() // every movie we've seen this session, best (most detailed) version
+const catalogKeys = new Set() // movies eligible for the Discover deck
+const feed = { lanes: discoveryLanes(state.prefs), pages: {}, done: new Set(), loading: false, error: '', queue: [], idleSince: 0 }
+const detailRequests = new Map()
+let drag = null
+let mode = null
+
+const save = () => persist(state)
+const ctx = () => ({ state, ui, deck: deckState(), user: currentUser(), supabaseEnabled: isSupabaseConfigured })
+
+function remember(movie) {
   const key = movieKey(movie)
-  const userRating = state.ratings[key] || 0
-  const voteLabel = movie.vote_count ? Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(movie.vote_count) : 'new'
-  const rating = `<div class="movie-proof"><div class="tmdb-score"><b>★ ${(movie.vote_average || movie.match / 10 || 0).toFixed(1)}</b><span>TMDB · ${voteLabel}</span></div><div class="quick-rating" aria-label="Your rating"><span>Your rating</span><div>${[1, 2, 3, 4, 5].map(value => `<button class="rating-star ${value <= userRating ? 'selected' : ''}" data-user-rating="${value}" aria-label="Rate ${value} out of 5" aria-pressed="${value === userRating}">★</button>`).join('')}</div></div></div>`
-  const review = movie.review ? `<p class="review-snippet">“${truncate(movie.review, 95)}” <span>TMDB review</span></p>` : ''
-  const trailer = state.trailerOpen && movie.trailer
-    ? `<div class="trailer"><button class="trailer-close" data-action="trailer" aria-label="Close trailer">×</button><iframe src="https://www.youtube.com/embed/${movie.trailer}?rel=0&autoplay=1" title="Trailer of ${movie.title}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
-    : ''
-  const tonightBadge = state.tonightPickTitle === movie.title ? '<div class="tonight-pick-card"><span>✦ TONIGHT\'S PICK</span><button data-action="clear-tonight" aria-label="Clear tonight\'s pick">×</button></div>' : ''
-  const synopsis = movie.blurb || ''
-  const needsReadMore = synopsis.length > 125
-  const trailerButton = movie.trailer ? `<button class="trailer-toggle" data-action="trailer" aria-label="${state.trailerOpen ? 'Close' : 'Watch'} trailer for ${movie.title}">${state.trailerOpen ? '× Close' : '▶ Trailer'}</button>` : ''
-  return `<article class="movie-card" style="--tint:${movie.tint || '#202526'}">${tonightBadge}<div class="gesture-preview" aria-hidden="true"><strong>→</strong><span>WATCHLIST</span><small>Want to see it</small></div><div class="poster-wrap"><img class="poster" src="${movie.image}" alt="${movie.title} poster"><div class="poster-shade"></div><div class="match">✦ ${movie.match}% match</div><button class="card-save ${state.saved.includes(movie.title) ? 'saved' : ''}" data-action="save" aria-label="Save ${movie.title}">${state.saved.includes(movie.title) ? '♥' : '＋'}</button><div class="card-caption"><div class="eyebrow">WannaWatch pick</div><div class="card-title-row"><h2>${movie.title}</h2>${trailerButton}</div><p class="card-meta">${movie.year} <span>·</span> ${movie.runtime} <span>·</span> ${movie.genre}</p><div class="card-description ${expanded ? 'expanded' : ''}"><p class="card-synopsis">${expanded ? synopsis : truncate(synopsis)}</p>${needsReadMore ? `<button class="read-more" data-action="read-more">${expanded ? 'Show less' : 'Read more'}</button>` : ''}</div>${review}${providers.length ? `<div class="providers"><span>See in</span>${providers.map(p => `<a class="provider-link ${providerClass(p.name)}" href="${p.link}" target="_blank" rel="noreferrer" aria-label="See in ${p.name}">${p.logo ? `<img src="${p.logo}" alt="">` : '▶'}<small>${p.name}</small></a>`).join('')}</div>` : ''}${rating}</div></div>${trailer}</article>`
+  const existing = known.get(key)
+  if (!existing || (!existing.details && movie.details) || (movie.details && existing.details?.region !== movie.details.region)) known.set(key, existing ? { ...existing, ...movie } : movie)
+  else if (!existing.poster && movie.poster) known.set(key, { ...movie, details: existing.details })
+  return known.get(key)
 }
-function discover() { const movie = currentMovie(); if (!movie) return `${header()}<main class="main empty-page"><p class="kicker">YOUR POOL IS CLEAR</p><h1>Nothing new<br><em>for now.</em></h1><p class="empty-copy">You have rated everything currently available. Search for a film or keep refining your taste.</p><button class="primary" data-view="search">Search a film <span>→</span></button></main>${mobileNav()}`; const nextMovie = availableMovies()[1]; const guide = state.tutorialSeen ? '' : `<div class="swipe-guide four-way-guide" data-action="dismiss-guide"><div class="guide-compass"><span>${gestureIcons['seen-like']}<small>Seen & liked</small></span><span>${gestureIcons.pass}<small>Pass</small></span><b>☝</b><span>${gestureIcons.want}<small>Watchlist</small></span><span>${gestureIcons['seen-dislike']}<small>Seen & disliked</small></span></div><strong>Four directions. One gesture.</strong><span>Move the card to preview the action before you let go.</span><button>Try it</button></div>`; return `${header()}<main class="main discover-main"><section class="deck-area">${nextMovie ? `<div class="next-card"><img src="${nextMovie.image}" alt=""><div>${nextMovie.title}</div></div>` : ''}<div class="stack-back stack-one"></div><div class="stack-back stack-two"></div>${card(movie)}${guide}</section></main>${mobileNav()}` }
-function searchView() { const results = state.searchResults || []; return `${header()}<main class="main search-page"><div class="search-bar"><span>⌕</span><input id="search-input" value="${state.searchQuery || ''}" placeholder="Search movies"><button data-action="search">Search</button></div>${searchLoading ? '<p class="muted">Finding films…</p>' : results.length ? `<div class="search-results">${results.map(m => `<button class="search-result" data-search-title="${m.title}"><img src="${m.image}" alt=""><span><strong>${m.title}</strong><small>${m.year} · ${m.genre}</small></span><b>›</b></button>`).join('')}</div><p class="search-hint">Tap a film to open its card, trailer, and where-to-watch links.</p>` : '<div class="search-empty"><span>✦</span><h1>Find your<br><em>next movie.</em></h1><p>Search the TMDB catalog, rate a film, or save it for movie night.</p></div>'}</main>${mobileNav()}` }
-function peopleSearchMarkup(type) { const label = type === 'actors' ? 'actor' : 'director'; return `<div class="person-search"><input data-person-search="${type}" value="${state.personSearch[type] || ''}" placeholder="Search ${label}s"><button data-person-search-submit="${type}">${personSearchLoading ? '…' : 'Search'}</button></div>${state.personResults[type]?.length ? `<div class="person-results">${state.personResults[type].map(person => `<button class="person-result ${state.preferences[type].includes(person.name) ? 'selected' : ''}" data-person-choice="${type}" data-person-name="${person.name}">${person.name}<small>${person.department}</small></button>`).join('')}</div>` : ''}` }
-function preferenceGroupMarkup(type, p) { const expanded = Boolean(state.expandedPrefs[type]); const selected = p[type] || []; const options = expanded ? [...new Set([...selected, ...prefOptions[type]])] : selected; const search = expanded && ['actors', 'directors'].includes(type) ? peopleSearchMarkup(type) : ''; return `<div class="pref-group"><div class="pref-label"><strong>${type[0].toUpperCase() + type.slice(1)}</strong><small>${selected.length}/${limits[type]}</small></div><div class="pref-chips">${options.length ? options.map(value => `<button class="pref-chip ${selected.includes(value) ? 'selected' : ''}" data-pref="${type}" data-value="${value}">${value}</button>`).join('') : '<span class="pref-empty">Nothing selected yet</span>'}${!expanded ? '<button class="pref-add" data-pref-add="' + type + '">＋ Add</button>' : ''}</div>${search}</div>` }
-function preferencesMarkup() { const p = state.preferences; const types = ['genres', 'countries', 'actors', 'directors']; return `<section class="preferences"><div class="preference-head"><p class="kicker">PERSONALIZE YOUR FEED</p><h2>Settings</h2><p>Shape the movies you see. Your choices update the recommendation model and streaming results.</p></div>${types.map(type => preferenceGroupMarkup(type, p)).join('')}<div class="pref-group"><div class="pref-label"><strong>Content rating</strong><small>What can appear</small></div><div class="pref-chips">${['G', 'PG', 'PG-13', 'R'].map(r => `<button class="pref-chip ${p.ratings.includes(r) ? 'selected' : ''}" data-rating="${r}">${r}</button>`).join('')}</div><label class="toggle-row"><input type="checkbox" data-clean ${p.cleanMovies ? 'checked' : ''}><span>Clean movies only</span></label></div><div class="pref-group"><div class="pref-label"><strong>Streaming region</strong><small>Used for availability</small></div><select class="region-select" data-region><option value="US" ${p.region === 'US' ? 'selected' : ''}>United States</option><option value="CA" ${p.region === 'CA' ? 'selected' : ''}>Canada</option><option value="MX" ${p.region === 'MX' ? 'selected' : ''}>Mexico</option><option value="GB" ${p.region === 'GB' ? 'selected' : ''}>United Kingdom</option></select></div><button class="primary" data-action="save-preferences">Update my feed <span>→</span></button></section>` }
-function preferencesOnboarding() { const type = ['genres', 'countries', 'actors', 'directors'][state.prefStep]; const title = state.prefStep === 0 ? 'What do you<br><em>love watching?</em>' : `Who and where<br><em>do you love?</em>`; const search = ['actors', 'directors'].includes(type) ? peopleSearchMarkup(type) : ''; return `<div class="onboarding preference-onboarding"><div class="onboard-top"><button class="brand onboarding-brand" data-view="discover" aria-label="WannaWatch home"><img class="brand-logo-mark" src="/assets/wannawatch-mark.png" alt=""><img class="brand-wordmark" src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></button><button class="skip" data-action="skip-preferences">Skip for now</button></div><div class="pref-onboard-card"><p class="kicker">MAKE IT PERSONAL · ${state.prefStep + 1} OF 4</p><h1>${title}</h1><p class="onboard-copy">Pick up to ${limits[type]} ${type}. Your choices help us make the first recommendations feel like yours.</p>${search}<div class="pref-chips onboarding-chips">${prefOptions[type].map(value => `<button class="pref-chip ${state.preferences[type].includes(value) ? 'selected' : ''}" data-pref="${type}" data-value="${value}">${value}</button>`).join('')}</div><div class="pref-onboard-footer"><span>${state.preferences[type].length} selected</span><button class="primary" data-pref-step="${state.prefStep + 1}">${state.prefStep === 3 ? 'Start swiping' : 'Continue'} <span>→</span></button></div></div></div>` }
-function watchlist() { const saved = movies.filter(m => state.saved.includes(m.title)); return `${header()}<main class="main list-page"><section class="page-title"><p class="kicker">YOUR PERSONAL SHELF</p><h1>Watchlist<span class="dot">.</span></h1><p>${saved.length ? `${saved.length} films waiting for your next movie night.` : 'Nothing here yet. Save a film with the + button.'}</p></section><div class="saved-grid">${saved.map(m => `<article class="saved-card"><img src="${m.image}" alt="${m.title}"><div><span class="eyebrow">${m.match}% match</span><h3>${m.title}</h3><p>${m.year} · ${m.genre}</p></div><button data-action="remove" data-title="${m.title}">×</button></article>`).join('')}</div>${!saved.length ? '<button class="primary" data-view="discover">Find a film <span>→</span></button>' : ''}</main>${mobileNav()}` }
-function profile() { return `${header()}<main class="main profile-page"><section class="profile-hero"><div class="big-avatar">A</div><div><p class="kicker">YOUR CINEMATIC DNA</p><h1>Alex<span class="dot">.</span></h1><p class="muted">Your profile learns with every swipe.</p></div></section><div class="taste-grid"><div><span class="eyebrow">FILMS DISCOVERED</span><strong>${state.decided.length}</strong><p class="muted">and counting</p></div><div><span class="eyebrow">WATCHLIST</span><strong>${state.saved.length}</strong><p class="muted">for later</p></div></div>${preferencesMarkup()}<button class="secondary" data-action="reset">Reset taste profile</button></main>${mobileNav()}` }
-function onboarding() { const movie = availableMovies()[0] || movies[state.calibrationIndex % movies.length]; const nextMovie = availableMovies()[1]; const guide = state.tutorialSeen ? '' : `<div class="swipe-guide four-way-guide" data-action="dismiss-guide"><div class="guide-compass"><span>${gestureIcons['seen-like']}<small>Seen & liked</small></span><span>${gestureIcons.pass}<small>Pass</small></span><b>☝</b><span>${gestureIcons.want}<small>Watchlist</small></span><span>${gestureIcons['seen-dislike']}<small>Seen & disliked</small></span></div><strong>Four directions. One gesture.</strong><span>Move the card to preview the action before you let go.</span><button>Try it</button></div>`; return `<div class="onboarding"><div class="onboard-top"><button class="brand onboarding-brand" data-view="discover" aria-label="WannaWatch home"><img class="brand-logo-mark" src="/assets/wannawatch-mark.png" alt=""><img class="brand-wordmark" src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></button><button class="skip" data-action="finish-calibration">Skip calibration</button></div><div class="onboard-body"><p class="kicker">CALIBRATING YOUR TASTE · ${Math.min(state.calibrationIndex + 1, 10)} OF 10</p><h1>Tell us what<br><em>you love.</em></h1><p class="onboard-copy">Swipe through at least 10 films to build your profile. Stop whenever you want, or keep going for finer calibration.</p><section class="deck-area calibration-deck">${nextMovie ? `<div class="next-card"><img src="${nextMovie.image}" alt=""><div>${nextMovie.title}</div></div>` : ''}${card(movie)}${guide}</section><div class="progress"><span style="width:${Math.min(100, (state.calibrationIndex / 10) * 100)}%"></span></div></div></div>` }
-function mobileNav() { return `<nav class="mobile-nav"><button class="${state.view === 'discover' ? 'active' : ''}" data-view="discover"><span>✦</span>Discover</button><button class="${state.view === 'search' ? 'active' : ''}" data-view="search"><span>⌕</span>Search</button><button class="${state.view === 'watchlist' ? 'active' : ''}" data-view="watchlist"><span>♡</span>Watchlist</button><button class="${state.view === 'profile' ? 'active' : ''}" data-view="profile"><span>◯</span>Profile</button></nav>` }
-function authLoadingScreen() { return `<div class="auth-shell"><div class="auth-loading-brand"><img src="/assets/wannawatch-mark.png" alt=""><img src="/assets/wannawatch-wordmark-white.png" alt="WannaWatch"></div><p class="kicker">YOUR PERSONAL CINEMA CURATOR</p><h1>Finding your<br><em>next favorite.</em></h1></div>` }
-function authScreen() { return `<div class="auth-shell"><div class="auth-card"><img class="auth-full-logo auth-card-logo" src="/assets/wannawatch-full.png" alt="WannaWatch"><p class="kicker">YOUR PERSONAL CINEMA CURATOR</p><h1>Let’s find something<br><em>you’ll love.</em></h1><p class="auth-copy">Sign in to save your taste profile, keep your Watchlist, and get recommendations anywhere.</p><button class="oauth-button" data-auth="google"><span class="google-g">G</span>Continue with Google</button><div class="auth-divider"><span>or continue with email</span></div><div class="email-row"><input id="email-input" type="email" placeholder="you@example.com" autocomplete="email"><button data-auth="email">→</button></div>${magicLinkSent ? '<p class="auth-success">Check your inbox for your magic link.</p>' : ''}${authError ? `<p class="auth-error">${authError}</p>` : ''}<p class="auth-legal">By continuing, you agree to WannaWatch’s Terms and Privacy Policy.</p></div></div>` }
-function hydrateCurrentMovie() { const movie = currentMovie(); if (!movie?.tmdbId || movie.detailsLoaded || movie.detailsLoading) return; const key = movieKey(movie); enrichProviders(movie).then(() => { if (movieKey(currentMovie() || {}) === key) render() }) }
-function rateCurrentMovie(value) {
-  const movie = currentMovie()
-  if (!setMovieRating(state, movie, value)) return
-  if (value >= 4 || value <= 2) trainModel(movie, value >= 4 ? 1 : 0)
-  upsertMovie(movie)
-  recordInteraction({ tmdbId: movie.tmdbId, action: value >= 4 ? 'loved' : value <= 2 ? 'hated' : 'unknown' })
-  saveState()
-  document.querySelectorAll('.movie-card [data-user-rating]').forEach(button => {
-    const rating = Number(button.dataset.userRating)
-    button.classList.toggle('selected', rating <= value)
-    button.setAttribute('aria-pressed', String(rating === value))
+
+const findMovie = id => known.get(`tmdb:${id}`) || state.library[`tmdb:${id}`]?.movie || null
+
+// ---------------------------------------------------------------- catalog & deck
+
+function rankQueue() {
+  const currentId = state.current?.id
+  const candidates = []
+  for (const key of catalogKeys) {
+    const movie = known.get(key)
+    if (movie && movie.id !== currentId && !isExcluded(movie, state)) candidates.push(movie)
+  }
+  feed.queue = diverseRank(candidates, movie => tasteScore(movie, state), state.recentGenres, 12)
+}
+
+function deckState() {
+  let current = state.current && !isExcluded(state.current, state) ? (known.get(movieKey(state.current)) || state.current) : null
+  if (!current) {
+    feed.queue = feed.queue.filter(movie => !isExcluded(movie, state))
+    if (!feed.queue.length) rankQueue()
+    current = feed.queue.shift() || null
+    state.current = current ? snapshot(current) : null
+    save()
+  }
+  feed.queue = feed.queue.filter(movie => !isExcluded(movie, state) && movie.id !== current?.id)
+  const canFetch = !feed.loading && !feed.error && Date.now() - feed.idleSince > 5000 && feed.lanes.some(lane => !feed.done.has(lane.id))
+  if (feed.queue.length < 6 && canFetch) queueMicrotask(fetchMore)
+  const next = feed.queue[0] || null
+  return {
+    current,
+    next,
+    status: feed.error ? 'error' : feed.loading || (!current && !feed.lanes.every(lane => feed.done.has(lane.id))) ? 'loading' : 'idle',
+    error: feed.error,
+  }
+}
+
+function resetFeed({ clearCatalog = false } = {}) {
+  feed.lanes = discoveryLanes(state.prefs)
+  feed.pages = {}
+  feed.done = new Set()
+  feed.error = ''
+  feed.idleSince = 0
+  if (clearCatalog) {
+    catalogKeys.clear()
+    feed.queue = []
+    state.current = null
+  }
+  rankQueue()
+}
+
+async function fetchMore(attempt = 0) {
+  if (feed.loading) return
+  const lanes = feed.lanes.filter(lane => !feed.done.has(lane.id))
+  if (!lanes.length) { renderDeckViews(); return }
+  feed.loading = true
+  feed.error = ''
+  let added = 0
+  let failures = 0
+  let lastError = ''
+  await Promise.all(lanes.map(async lane => {
+    const page = feed.pages[lane.id] || 1
+    feed.pages[lane.id] = page + 1
+    try {
+      const { movies, totalPages } = await discoverPage(lane, page)
+      if (page >= Math.min(totalPages, 40)) feed.done.add(lane.id)
+      for (const movie of movies) {
+        const stored = remember(movie)
+        const key = movieKey(stored)
+        if (!catalogKeys.has(key)) {
+          catalogKeys.add(key)
+          if (!isExcluded(stored, state)) added++
+        }
+      }
+    } catch (error) {
+      failures++
+      lastError = error.status === 503 ? 'The movie catalog isn’t configured yet. Add a TMDB token to the server.' : error.message
+      feed.pages[lane.id] = page
+    }
+  }))
+  feed.loading = false
+  if (failures === lanes.length) feed.error = lastError || 'Couldn’t load movies.'
+  rankQueue()
+  // Heavy users may have decided everything on the first pages — keep paging until there's a queue.
+  if (!feed.error && feed.queue.length < 6 && attempt < 4 && feed.lanes.some(lane => !feed.done.has(lane.id))) return fetchMore(attempt + 1)
+  feed.idleSince = added ? 0 : Date.now()
+  if (added || feed.error || !state.current) renderDeckViews()
+}
+
+function ensureDetails(movie) {
+  const region = state.prefs.region
+  const key = movieKey(movie)
+  const cached = known.get(key)
+  if (cached?.details?.region === region) return Promise.resolve(cached)
+  const requestKey = `${key}:${region}`
+  if (!detailRequests.has(requestKey)) {
+    detailRequests.set(requestKey, movieDetails(movie, region).then(full => {
+      const stored = remember({ ...(cached || movie), ...full })
+      const entry = state.library[key]
+      if (entry) { entry.movie = { ...entry.movie, ...snapshot(stored) }; save() }
+      return stored
+    }).finally(() => detailRequests.delete(requestKey)))
+  }
+  return detailRequests.get(requestKey)
+}
+
+function hydrateDeck(deck) {
+  for (const movie of [deck.current, deck.next]) {
+    if (!movie || known.get(movieKey(movie))?.details?.region === state.prefs.region) continue
+    ensureDetails(movie).then(() => {
+      if ([state.current?.id, feed.queue[0]?.id].includes(movie.id)) renderDeckViews()
+    }).catch(() => {})
+  }
+}
+
+// ---------------------------------------------------------------- rendering
+
+function mountShell() {
+  appRoot.className = 'app-shell'
+  appRoot.innerHTML = String(html`
+    <nav class="tabbar" aria-label="Main">
+      <div class="sidebar-brand"><img src="/assets/wannawatch-mark.png" alt=""><span>WannaWatch</span></div>
+      ${[['discover', 'sparkles', 'Discover'], ['search', 'search', 'Search'], ['library', 'bookmark', 'Watchlist'], ['profile', 'person', 'Profile']].map(([tab, glyph, label]) => html`
+        <button class="tab" data-action="tab" data-tab="${tab}" aria-label="${label}">${icon(glyph)}<span>${label}</span></button>`)}
+    </nav>
+    <main class="screens">
+      ${['discover', 'search', 'library', 'profile'].map(tab => html`<section class="screen screen-${tab}" data-screen="${tab}" hidden></section>`)}
+    </main>`)
+  for (const screen of appRoot.querySelectorAll('.screen')) {
+    screen.addEventListener('scroll', () => {
+      const navbar = screen.querySelector('[data-navbar]:not(.pushed)')
+      navbar?.classList.toggle('is-collapsed', screen.scrollTop > 38)
+    }, { passive: true })
+  }
+}
+
+function renderTab(tab) {
+  const screen = appRoot.querySelector(`[data-screen="${tab}"]`)
+  if (!screen) return
+  const scrollTop = screen.scrollTop
+  const context = ctx()
+  if (tab === 'discover') {
+    screen.innerHTML = String(discoverScreen(context))
+    afterDeckRender(context.deck)
+    return
+  }
+  if (tab === 'search') {
+    if (!screen.dataset.mounted) {
+      screen.innerHTML = String(searchScreen())
+      screen.dataset.mounted = 'true'
+    }
+    screen.querySelector('[data-search-results]').innerHTML = String(searchResults(context))
+    if (!ui.trending.items && !ui.trending.error) loadTrending()
+    return
+  }
+  screen.innerHTML = String(tab === 'library' ? libraryScreen(context) : profileScreen(context))
+  screen.scrollTop = scrollTop
+}
+
+function renderTabs() {
+  for (const button of appRoot.querySelectorAll('.tab')) {
+    const active = button.dataset.tab === ui.tab
+    button.classList.toggle('active', active)
+    if (active) button.setAttribute('aria-current', 'page')
+    else button.removeAttribute('aria-current')
+  }
+  for (const screen of appRoot.querySelectorAll('.screen')) screen.hidden = screen.dataset.screen !== ui.tab
+}
+
+function render() {
+  if (!state.onboarded) {
+    mode = 'onboarding'
+    appRoot.className = 'onboarding-root'
+    const context = ctx()
+    appRoot.innerHTML = String(onboardingScreen(context))
+    if (state.onboardingStep === 'calibrate') afterDeckRender(context.deck)
+    return
+  }
+  if (mode !== 'tabs') { mountShell(); mode = 'tabs' }
+  renderTabs()
+  renderTab(ui.tab)
+}
+
+function renderDeckViews() {
+  if (drag) { drag.pendingRender = true; return }
+  if (!state.onboarded) { if (state.onboardingStep === 'calibrate') render(); return }
+  if (mode !== 'tabs') render()
+  else if (ui.tab === 'discover') renderTab('discover')
+}
+
+function afterDeckRender(deck) {
+  const key = deck.current ? movieKey(deck.current) : null
+  if (key && key !== ui.lastTopKey) appRoot.querySelector('.card.top')?.classList.add('enter')
+  ui.lastTopKey = key
+  hydrateDeck(deck)
+}
+
+function rerenderAll() {
+  render()
+  if (ui.sheet) renderSheet()
+}
+
+// ---------------------------------------------------------------- sheet
+
+function renderSheet() {
+  if (!ui.sheet) return
+  const scroller = sheetRoot.querySelector('[data-sheet-scroll]')
+  const scrollTop = scroller?.scrollTop || 0
+  const content = ui.sheet.kind === 'signin' ? signInSheet(ctx()) : movieSheet(ctx())
+  const wasOpen = sheetRoot.classList.contains('open')
+  sheetRoot.innerHTML = String(sheetFrame(content, { label: ui.sheet.kind === 'signin' ? 'Sign in' : ui.sheet.movie.title, closeLabel: ui.sheet.kind === 'signin' ? 'Cancel' : 'Done' }))
+  const nextScroller = sheetRoot.querySelector('[data-sheet-scroll]')
+  if (nextScroller) nextScroller.scrollTop = scrollTop
+  if (!wasOpen) {
+    sheetRoot.hidden = false
+    document.body.classList.add('has-sheet')
+    requestAnimationFrame(() => requestAnimationFrame(() => sheetRoot.classList.add('open')))
+  }
+}
+
+function openMovie(movie, extra = {}) {
+  const best = known.get(movieKey(movie)) || movie
+  ui.sheet = { kind: 'movie', movie: best, trailer: false, error: '', ...extra }
+  renderSheet()
+  sheetRoot.querySelector('.sheet-done')?.focus({ preventScroll: true })
+  ensureDetails(best).then(full => {
+    if (ui.sheet?.kind === 'movie' && ui.sheet.movie.id === full.id) { ui.sheet.movie = full; renderSheet() }
+  }).catch(error => {
+    if (ui.sheet?.kind === 'movie' && ui.sheet.movie.id === best.id) { ui.sheet.error = error.message || 'Couldn’t load details.'; renderSheet() }
   })
 }
-function bindRatings() { document.querySelectorAll('[data-user-rating]').forEach(button => { button.onclick = event => { event.stopPropagation(); rateCurrentMovie(Number(button.dataset.userRating)) } }) }
-function refreshDeck() {
-  const deck = document.querySelector('.deck-area')
-  const movie = currentMovie()
-  if (!deck || !movie) { render(); return }
-  const nextMovie = availableMovies()[1]
-  const guide = state.tutorialSeen ? '' : `<div class="swipe-guide four-way-guide" data-action="dismiss-guide"><div class="guide-compass"><span>${gestureIcons['seen-like']}<small>Seen & liked</small></span><span>${gestureIcons.pass}<small>Pass</small></span><b>☝</b><span>${gestureIcons.want}<small>Watchlist</small></span><span>${gestureIcons['seen-dislike']}<small>Seen & disliked</small></span></div><strong>Four directions. One gesture.</strong><span>Move the card to preview the action before you let go.</span><button>Try it</button></div>`
-  const stack = state.calibrated ? '<div class="stack-back stack-one"></div><div class="stack-back stack-two"></div>' : ''
-  deck.innerHTML = `${nextMovie ? `<div class="next-card"><img src="${nextMovie.image}" alt=""><div>${nextMovie.title}</div></div>` : ''}${stack}${card(movie)}${guide}`
-  deck.querySelector('.movie-card')?.classList.add('card-enter')
-  bind(); bindRatings(); hydrateCurrentMovie()
+
+function closeSheet() {
+  if (!ui.sheet) return
+  ui.sheet = null
+  sheetRoot.classList.remove('open')
+  document.body.classList.remove('has-sheet')
+  setTimeout(() => { if (!ui.sheet) { sheetRoot.innerHTML = ''; sheetRoot.hidden = true } }, 360)
 }
-function render() { const view = authLoading ? authLoadingScreen() : isSupabaseConfigured && !authUser ? authScreen() : !state.calibrated ? state.onboardingStage === 'preferences' ? preferencesOnboarding() : onboarding() : state.view === 'watchlist' ? watchlist() : state.view === 'profile' ? profile() : state.view === 'search' ? searchView() : discover(); applyMovieTheme(); app.innerHTML = view; bind(); bindRatings(); if ((!state.calibrated || state.view === 'discover') && !authLoading) hydrateCurrentMovie() }
-function interactionRecord(action) { return action === 'want' ? 'watchlist' : action === 'seen-like' ? 'loved' : action === 'seen-dislike' ? 'hated' : 'unknown' }
-function advance(action) { const movie = currentMovie(); if (!movie) return; trainModel(movie, modelLabel(action)); learnFrom(movie, action); if (!state.decided.includes(movie.title)) state.decided.push(movie.title); if (!state.decidedKeys.includes(movieKey(movie))) state.decidedKeys.push(movieKey(movie)); upsertMovie(movie); if (action === 'want' && !state.saved.includes(movie.title)) { state.saved.push(movie.title); addToWatchlist(movie.tmdbId) } if (action === 'pass' && !state.disliked.includes(movie.title)) state.disliked.push(movie.title); recordInteraction({ tmdbId: movie.tmdbId, action: interactionRecord(action) }); state.deckMovieKey = null; state.focusedMovieTitle = null; state.tonightPickTitle = null; state.trailerOpen = false; state.readMoreTitle = null; saveState(); refreshDeck(); maybeRefillCatalog() }
-function feedback(action) { if (feedbackLock) return; const deck = document.querySelector('.deck-area'); const el = deck?.querySelector('.movie-card'); if (!el) return; const data = { want: ['want', gestureIcons.want, 'WATCHLIST', 'translateX(125vw) rotate(32deg)'], pass: ['pass', gestureIcons.pass, 'PASS', 'translateX(-125vw) rotate(-32deg)'], 'seen-like': ['seen-like', gestureIcons['seen-like'], 'LOVED IT', 'translateY(-115vh) rotate(7deg)'], 'seen-dislike': ['seen-dislike', gestureIcons['seen-dislike'], 'NOT FOR ME', 'translateY(115vh) rotate(-7deg)'] }[action]; if (!data) return; feedbackLock = true; el.style.transition = 'transform .43s cubic-bezier(.6,0,.9,.45), opacity .43s ease'; el.style.transform = data[3]; el.style.opacity = '0'; const stamp = document.createElement('div'); stamp.className = `swipe-feedback ${data[0]}`; stamp.innerHTML = `<strong>${data[1]}</strong><span>${data[2]}</span>`; deck.appendChild(stamp); setTimeout(() => { feedbackLock = false; advance(action) }, 430) }
-function advanceCalibration(action) { const movie = currentMovie(); if (!movie) return; trainModel(movie, modelLabel(action)); learnFrom(movie, action); if (!state.decided.includes(movie.title)) state.decided.push(movie.title); if (!state.decidedKeys.includes(movieKey(movie))) state.decidedKeys.push(movieKey(movie)); upsertMovie(movie); if (action === 'want' && !state.saved.includes(movie.title)) { state.saved.push(movie.title); addToWatchlist(movie.tmdbId) } if (action === 'pass' && !state.disliked.includes(movie.title)) state.disliked.push(movie.title); recordInteraction({ tmdbId: movie.tmdbId, action: interactionRecord(action) }); state.deckMovieKey = null; state.calibrationIndex++; if (state.calibrationIndex >= 10) { state.calibrated = true; state.onboardingStage = 'calibration'; state.view = 'discover'; syncProfile({ onboarding_completed: true, region: state.preferences.region, preferences: state.preferences }) } saveState(); state.calibrated ? render() : refreshDeck(); maybeRefillCatalog() }
-function updatePreferenceUI(type) {
-  document.querySelectorAll(`[data-pref="${type}"]`).forEach(button => { button.classList.toggle('selected', state.preferences[type].includes(button.dataset.value)) })
-  document.querySelectorAll('.pref-group').forEach(group => { const button = group.querySelector(`[data-pref="${type}"]`); if (button) { const count = group.querySelector('.pref-label small'); if (count) count.textContent = `${state.preferences[type].length}/${limits[type]}` } })
-  const onboardingCount = document.querySelector('.pref-onboard-footer > span')
-  if (onboardingCount && ['genres', 'countries', 'actors', 'directors'].includes(type)) onboardingCount.textContent = `${state.preferences[type].length} selected`
+
+// ---------------------------------------------------------------- toast
+
+let toastTimer = null
+function toast(message, { undo = false, glyph = 'check' } = {}) {
+  clearTimeout(toastTimer)
+  toastRoot.innerHTML = String(html`<div class="toast" role="status">${icon(glyph)}<span>${message}</span>${undo ? html`<button data-action="undo">Undo</button>` : ''}</div>`)
+  toastRoot.classList.add('show')
+  toastTimer = setTimeout(() => toastRoot.classList.remove('show'), undo ? 4000 : 2400)
 }
-function togglePref(type, value) { const values = state.preferences[type] || []; state.preferences[type] = values.includes(value) ? values.filter(v => v !== value) : values.length < limits[type] ? [...values, value] : values; saveState(); updatePreferenceUI(type) }
-function bind() {
-  document.querySelectorAll('[data-view]').forEach(el => { el.onclick = () => { state.view = el.dataset.view; state.trailerOpen = false; render() } })
-  document.querySelectorAll('[data-auth]').forEach(el => { el.onclick = async () => { authError = ''; if (el.dataset.auth === 'google') { const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin } }); if (error) { authError = error.message; render() } } else { const email = document.querySelector('#email-input')?.value?.trim(); if (!email) { authError = 'Enter a valid email address.'; render(); return } const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.origin } }); if (error) authError = error.message; else magicLinkSent = true; render() } } })
-  document.querySelectorAll('[data-pref]').forEach(el => { el.onclick = () => togglePref(el.dataset.pref, el.dataset.value) })
-  document.querySelectorAll('[data-pref-add]').forEach(el => { el.onclick = () => { state.expandedPrefs[el.dataset.prefAdd] = true; saveState(); render() } })
-  document.querySelectorAll('[data-person-search]').forEach(el => { el.oninput = () => { state.personSearch[el.dataset.personSearch] = el.value }; el.onkeydown = event => { if (event.key === 'Enter') searchPeople(el.dataset.personSearch) } })
-  document.querySelectorAll('[data-person-search-submit]').forEach(el => { el.onclick = () => searchPeople(el.dataset.personSearchSubmit) })
-  document.querySelectorAll('[data-person-choice]').forEach(el => { el.onclick = () => { togglePref(el.dataset.personChoice, el.dataset.personName); saveState(); render() } })
-  document.querySelectorAll('[data-rating]').forEach(el => { el.onclick = () => { const rating = el.dataset.rating; state.preferences.ratings = state.preferences.ratings.includes(rating) ? state.preferences.ratings.filter(item => item !== rating) : [...state.preferences.ratings, rating]; el.classList.toggle('selected', state.preferences.ratings.includes(rating)); saveState() } })
-  document.querySelector('[data-clean]')?.addEventListener('change', event => { state.preferences.cleanMovies = event.target.checked; saveState() })
-  document.querySelector('[data-region]')?.addEventListener('change', event => { state.preferences.region = event.target.value; saveState(); loadTMDBMovies() })
-  document.querySelectorAll('[data-pref-step]').forEach(el => { el.onclick = () => { const next = Number(el.dataset.prefStep); if (next > 3) { state.onboardingStage = 'calibration'; syncProfile({ region: state.preferences.region, preferences: state.preferences }) } else state.prefStep = next; saveState(); render() } })
-  document.querySelectorAll('[data-search-title]').forEach(el => { el.onclick = () => { const movie = state.searchResults.find(item => item.title === el.dataset.searchTitle); if (!movie) return; state.focusedMovieTitle = movie.title; state.view = 'discover'; state.decided = state.decided.filter(title => title !== movie.title); state.decidedKeys = state.decidedKeys.filter(key => key !== movieKey(movie)); if (!movies.some(item => item.title === movie.title)) movies.unshift(movie); saveState(); render() } })
-  const runSearch = () => { state.searchQuery = document.querySelector('#search-input')?.value || ''; searchTMDB(state.searchQuery) }
-  document.querySelector('[data-action="search"]')?.addEventListener('click', runSearch)
-  document.querySelector('#search-input')?.addEventListener('keydown', event => { if (event.key === 'Enter') runSearch() })
-  document.querySelectorAll('[data-action]').forEach(el => { el.onclick = () => {
-    const action = el.dataset.action
-    if (action === 'save') { const movie = currentMovie(); if (movie && !state.saved.includes(movie.title)) { state.saved.push(movie.title); learnFrom(movie, 'like'); upsertMovie(movie); addToWatchlist(movie.tmdbId) } saveState(); render() }
-    else if (action === 'trailer') { state.trailerOpen = !state.trailerOpen; render() }
-    else if (action === 'movie-tonight') { if (tonightLoading) return; tonightLoading = true; const label = el.innerHTML; el.disabled = true; el.textContent = 'Finding your movie…'; movieForTonight().then(choice => { if (!choice) return; const key = movieKey(choice); if (!state.tonightHistory.includes(key)) state.tonightHistory.push(key); if (!state.tonightHistory.includes(movieTitleKey(choice))) state.tonightHistory.push(movieTitleKey(choice)); state.exposures[key] = Date.now(); state.exposures[movieTitleKey(choice)] = Date.now(); state.deckMovieKey = null; state.focusedMovieTitle = choice.title; state.tonightPickTitle = choice.title; state.view = 'discover'; state.trailerOpen = false; state.readMoreTitle = null; saveState(); render() }).finally(() => { tonightLoading = false; if (el.isConnected) { el.disabled = false; el.innerHTML = label } }) }
-    else if (action === 'clear-tonight') { state.tonightPickTitle = null; saveState(); render() }
-    else if (action === 'read-more') { state.readMoreTitle = state.readMoreTitle ? null : currentMovie()?.title; render() }
-    else if (action === 'dismiss-guide') { state.tutorialSeen = true; saveState(); render() }
-    else if (['like', 'dislike', 'skip'].includes(action)) feedback(action)
-    else if (action === 'remove') { state.saved = state.saved.filter(title => title !== el.dataset.title); saveState(); render() }
-    else if (action === 'reset') { state = { ...state, calibrated: false, onboardingStage: 'preferences', prefStep: 0, calibrationIndex: 0, decided: [], decidedKeys: [], saved: [], ratings: {}, ratingSignals: {}, genreWeights: {}, model: { weights: {}, bias: 0, samples: 0 }, tonightHistory: [], tonightPickTitle: null, discoverySeed: Math.random() }; saveState(); render() }
-    else if (action === 'finish-calibration' || action === 'skip-preferences') { if (action === 'skip-preferences') state.onboardingStage = 'calibration'; else state.calibrated = true; state.view = 'discover'; saveState(); render() }
-    else if (action === 'save-preferences') { syncProfile({ region: state.preferences.region, preferences: state.preferences }); saveState(); loadTMDBMovies(); render() }
-  } })
-  enableSwipe()
+
+// ---------------------------------------------------------------- mutations
+
+function remember_undo(label, movie) {
+  ui.undo.push({ state: structuredClone(state), label, movie })
+  if (ui.undo.length > 10) ui.undo.shift()
 }
-function gestureFor(x, y) {
-  if (Math.hypot(x, y) < 18) return null
-  if (Math.abs(x) >= Math.abs(y)) return x > 0 ? { action: 'want', icon: gestureIcons.want, label: 'WATCHLIST', detail: 'Want to see it' } : { action: 'pass', icon: gestureIcons.pass, label: 'PASS', detail: 'Not interested' }
-  return y < 0 ? { action: 'seen-like', icon: gestureIcons['seen-like'], label: 'LOVED IT', detail: 'Seen & liked' } : { action: 'seen-dislike', icon: gestureIcons['seen-dislike'], label: 'NOT FOR ME', detail: 'Seen & disliked' }
+
+function commit(change) {
+  save()
+  if (change) pushChange(change, state)
 }
-function enableSwipe() {
-  const surface = document.querySelector('.movie-card')
-  if (!surface || feedbackLock) return
-  const preview = surface.querySelector('.gesture-preview')
-  if (preview) surface.parentElement.appendChild(preview)
-  const calibrationMode = !state.calibrated
-  const clearDrag = () => { swipeStart = null; surface.classList.remove('dragging', 'gesture-want', 'gesture-pass', 'gesture-seen-like', 'gesture-seen-dislike'); surface.style.transform = ''; surface.style.opacity = ''; preview?.classList.remove('visible', 'gesture-want', 'gesture-pass', 'gesture-seen-like', 'gesture-seen-dislike') }
-  surface.addEventListener('pointerdown', event => { if (event.target.closest('button, a, iframe')) return; swipeStart = { x: event.clientX, y: event.clientY }; surface.setPointerCapture(event.pointerId); surface.classList.add('dragging') })
-  surface.addEventListener('pointermove', event => {
-    if (!swipeStart) return
-    const x = event.clientX - swipeStart.x
-    const y = event.clientY - swipeStart.y
-    const gesture = gestureFor(x, y)
-    surface.style.transform = `translate(${x}px,${y * .68}px) rotate(${x / 20}deg)`
-    surface.style.opacity = String(Math.max(.72, 1 - Math.hypot(x, y) / 650))
-    surface.classList.remove('gesture-want', 'gesture-pass', 'gesture-seen-like', 'gesture-seen-dislike')
-    if (gesture && preview) { surface.classList.add(`gesture-${gesture.action}`); preview.classList.remove('gesture-want', 'gesture-pass', 'gesture-seen-like', 'gesture-seen-dislike'); preview.classList.add('visible', `gesture-${gesture.action}`); preview.style.setProperty('--gesture-strength', String(Math.min(1, Math.hypot(x, y) / 105))); preview.innerHTML = `<strong>${gesture.icon}</strong><span>${gesture.label}</span><small>${gesture.detail}</small>` } else preview?.classList.remove('visible', 'gesture-want', 'gesture-pass', 'gesture-seen-like', 'gesture-seen-dislike')
-  })
-  surface.addEventListener('pointerup', event => {
-    if (!swipeStart) return
-    const x = event.clientX - swipeStart.x
-    const y = event.clientY - swipeStart.y
-    const gesture = Math.hypot(x, y) >= 88 ? gestureFor(x, y) : null
-    swipeStart = null
-    surface.classList.remove('dragging')
-    preview?.classList.remove('visible')
-    if (!gesture) { clearDrag(); return }
-    if (calibrationMode) { const exits = { want: 'translateX(125vw) rotate(32deg)', pass: 'translateX(-125vw) rotate(-32deg)', 'seen-like': 'translateY(-115vh) rotate(7deg)', 'seen-dislike': 'translateY(115vh) rotate(-7deg)' }; surface.style.transition = 'transform .43s cubic-bezier(.6,0,.9,.45), opacity .43s ease'; surface.style.transform = exits[gesture.action]; surface.style.opacity = '0'; setTimeout(() => advanceCalibration(gesture.action), 430) } else feedback(gesture.action)
-  })
-  surface.addEventListener('pointercancel', clearDrag)
+
+function undo() {
+  const last = ui.undo.pop()
+  if (!last) return
+  state = last.state
+  save()
+  if (last.movie) pushChange({ type: 'undo', movie: last.movie }, state)
+  feed.queue = []
+  rankQueue()
+  toastRoot.classList.remove('show')
+  rerenderAll()
+  toast(`Undid ${last.label}`, { glyph: 'undo' })
 }
-render(); loadTMDBMovies(); if (supabase) { supabase.auth.getSession().then(({ data }) => { authUser = data.session?.user || null; authLoading = false; render() }); supabase.auth.onAuthStateChange((_event, session) => { authUser = session?.user || null; authLoading = false; render() }) } else { authLoading = false; render() }
+
+const swipeToast = { want: 'Added to Watchlist', 'seen-like': 'Marked as loved', 'seen-dislike': 'Marked as not for you', pass: '' }
+
+function performSwipe(action) {
+  const movie = known.get(movieKey(state.current)) || state.current
+  if (!movie) return
+  remember_undo(action === 'pass' ? 'pass' : swipeToast[action].toLowerCase(), movie)
+  const change = applySwipe(state, movie, action)
+  state.current = null
+  if (!state.onboarded) {
+    state.calibrated++
+    if (state.calibrated >= CALIBRATION_TARGET) finishOnboarding()
+  }
+  commit(change)
+  if (state.onboarded && swipeToast[action]) toast(swipeToast[action], { undo: true, glyph: action === 'want' ? 'bookmarkFill' : action === 'seen-like' ? 'heartFill' : 'check' })
+  renderDeckViews()
+}
+
+function flyOut(action, card = appRoot.querySelector('.card.top')) {
+  if (!card || card.dataset.leaving) return
+  card.dataset.leaving = 'true'
+  const exits = { want: [1, 0], pass: [-1, 0], 'seen-like': [0, -1], 'seen-dislike': [0, 1] }
+  const [dx, dy] = exits[action]
+  const current = new DOMMatrix(getComputedStyle(card).transform)
+  card.dataset.gesture = action
+  card.style.setProperty('--strength', '1')
+  card.style.transition = 'transform .32s cubic-bezier(.3,.1,.6,1), opacity .32s ease'
+  card.style.transform = `translate(${current.m41 + dx * window.innerWidth * 1.1}px, ${current.m42 + dy * window.innerHeight}px) rotate(${dx * 18}deg)`
+  card.style.opacity = '0'
+  navigator.vibrate?.(8)
+  setTimeout(() => performSwipe(action), 260)
+}
+
+function finishOnboarding() {
+  state.onboarded = true
+  state.onboardingStep = 'done'
+  state.tutorialSeen = state.tutorialSeen || state.calibrated > 0
+  ui.tab = 'discover'
+  pushProfile(state)
+  setTimeout(() => toast('Your feed is ready'), 300)
+}
+
+function changeLibrary(label, mutate) {
+  const movie = ui.sheet?.movie
+  if (!movie) return
+  remember_undo(label, movie)
+  const change = mutate(movie)
+  if (!change) { ui.undo.pop(); return }
+  commit(change)
+  rankQueue()
+  rerenderAll()
+  return change
+}
+
+function prefsChanged({ clearCatalog = false } = {}) {
+  save()
+  resetFeed({ clearCatalog })
+  clearTimeout(prefsChanged.timer)
+  prefsChanged.timer = setTimeout(() => pushProfile(state), 800)
+}
+
+// ---------------------------------------------------------------- data loaders
+
+async function loadTrending() {
+  try {
+    ui.trending.items = (await trending()).map(remember)
+  } catch (error) {
+    ui.trending.error = error.status === 503 ? 'The movie catalog isn’t configured yet.' : error.message
+  }
+  if (ui.tab === 'search') renderTab('search')
+}
+
+let searchTimer = null
+function scheduleSearch(query) {
+  ui.search.query = query
+  clearTimeout(searchTimer)
+  const token = ++ui.search.token
+  if (!query.trim()) {
+    Object.assign(ui.search, { results: null, loading: false, error: '' })
+    renderTab('search')
+    return
+  }
+  ui.search.loading = true
+  searchTimer = setTimeout(async () => {
+    try {
+      const results = (await searchMovies(query.trim())).slice(0, 25).map(remember)
+      if (token !== ui.search.token) return
+      Object.assign(ui.search, { results, loading: false, error: '' })
+    } catch (error) {
+      if (token !== ui.search.token) return
+      Object.assign(ui.search, { results: null, loading: false, error: error.message })
+    }
+    renderTab('search')
+  }, 280)
+  if (!ui.search.results) renderTab('search')
+}
+
+let peopleTimer = null
+function schedulePeopleSearch(query) {
+  ui.people.query = query
+  clearTimeout(peopleTimer)
+  const token = ++ui.people.token
+  const target = () => appRoot.querySelector('[data-people-results]')
+  const paint = () => { const el = target(); if (el) el.innerHTML = String(peopleResults(ui, new Set(state.prefs.people.map(person => person.id)))) }
+  if (query.trim().length < 2) { Object.assign(ui.people, { results: null, loading: false, error: '' }); paint(); return }
+  ui.people.loading = true
+  paint()
+  peopleTimer = setTimeout(async () => {
+    try {
+      const results = await searchPeople(query.trim())
+      if (token !== ui.people.token) return
+      Object.assign(ui.people, { results, loading: false, error: '' })
+    } catch (error) {
+      if (token !== ui.people.token) return
+      Object.assign(ui.people, { results: null, loading: false, error: error.message })
+    }
+    paint()
+  }, 300)
+}
+
+async function findTonight() {
+  if (ui.tonightLoading) return
+  ui.tonightLoading = true
+  rerenderAll()
+  try {
+    if (catalogKeys.size < 30) await fetchMore()
+    const excludeIds = new Set([state.current?.id, ui.sheet?.movie?.id])
+    const candidates = [...catalogKeys].map(key => known.get(key))
+      .filter(movie => movie && !excludeIds.has(movie.id) && !isExcluded(movie, state) && !state.tonightHistory.includes(movieKey(movie)))
+    const shortlist = diverseRank(candidates, movie => tasteScore(movie, state), [], 6)
+    const detailed = await Promise.all(shortlist.map(movie => ensureDetails(movie).catch(() => movie)))
+    const pick = pickTonight(detailed, state)
+    if (!pick) {
+      toast('No new picks right now. Swipe a few more first.', { glyph: 'info' })
+    } else {
+      state.tonightHistory.push(movieKey(pick))
+      save()
+      ui.tonightLoading = false
+      openMovie(pick, { tonight: true })
+    }
+  } catch (error) {
+    toast(error.message || 'Couldn’t pick a movie.', { glyph: 'info' })
+  } finally {
+    ui.tonightLoading = false
+    rerenderAll()
+  }
+}
+
+// Upgrades data migrated from the first prototype (titles only → full TMDB records).
+async function hydrateLegacy() {
+  let changed = false
+  for (const entry of Object.values(state.library).filter(item => !item.movie?.title).slice(0, 40)) {
+    try { entry.movie = snapshot(await movieById(entry.movie.id)); changed = true } catch {}
+  }
+  for (const title of state.legacySavedTitles.splice(0)) {
+    try {
+      const match = (await searchMovies(title)).find(movie => movie.title.toLowerCase() === title.toLowerCase())
+      if (match) { setWatchlist(state, match, true); changed = true }
+    } catch {}
+  }
+  for (const person of state.prefs.people.filter(item => !item.id)) {
+    try {
+      const match = (await searchPeople(person.name)).find(item => item.name.toLowerCase() === person.name.toLowerCase())
+      if (match) { person.id = match.id; changed = true }
+    } catch {}
+  }
+  state.prefs.people = state.prefs.people.filter(person => person.id)
+  save()
+  if (changed) { resetFeed(); rerenderAll() }
+}
+
+// ---------------------------------------------------------------- actions
+
+const actions = {
+  tab(el) {
+    const tab = el.dataset.tab
+    if (el.dataset.segment) ui.librarySegment = el.dataset.segment
+    if (tab === ui.tab) {
+      const screen = appRoot.querySelector(`[data-screen="${tab}"]`)
+      if (tab === 'profile' && ui.profilePage) { ui.profilePage = null; renderTab(tab) }
+      else screen?.scrollTo({ top: 0, behavior: 'smooth' })
+      if (tab === 'search') appRoot.querySelector('[data-search]')?.focus()
+      return
+    }
+    ui.tab = tab
+    renderTabs()
+    renderTab(tab)
+  },
+  swipe(el) { flyOut(el.dataset.swipe) },
+  undo() { undo() },
+  'open-current'() { if (state.current) openMovie(state.current) },
+  'open-movie'(el) { const movie = findMovie(Number(el.dataset.id)); if (movie) openMovie(movie) },
+  'close-sheet'() { closeSheet() },
+  trailer() { if (ui.sheet) { ui.sheet.trailer = true; renderSheet() } },
+  tonight() { findTonight() },
+  'tonight-another'() { findTonight() },
+  'dismiss-tutorial'() { state.tutorialSeen = true; save(); appRoot.querySelector('.tutorial')?.remove() },
+  'retry-catalog'() {
+    feed.error = ''
+    if (feed.lanes.every(lane => feed.done.has(lane.id))) { feed.pages = {}; feed.done = new Set() }
+    fetchMore()
+    renderDeckViews()
+  },
+  'toggle-watchlist'() {
+    const on = libraryEntry(state, ui.sheet?.movie)?.status !== 'watchlist'
+    const change = changeLibrary(on ? 'watchlist add' : 'watchlist removal', movie => setWatchlist(state, movie, on))
+    if (change) toast(on ? 'Added to Watchlist' : 'Removed from Watchlist', { undo: true, glyph: on ? 'bookmarkFill' : 'trash' })
+  },
+  seen(el) {
+    const reaction = el.dataset.reaction
+    if (libraryEntry(state, ui.sheet?.movie)?.reaction === reaction) return
+    changeLibrary('reaction', movie => setSeen(state, movie, reaction))
+  },
+  rate(el) { changeLibrary('rating', movie => setRating(state, movie, Number(el.dataset.value))) },
+  'clear-seen'() { changeLibrary('watched mark', movie => clearSeen(state, movie)) },
+  segment(el) { ui.librarySegment = el.dataset.segment; renderTab('library') },
+  'clear-search'() {
+    const input = appRoot.querySelector('[data-search]')
+    if (input) { input.value = ''; input.focus() }
+    appRoot.querySelector('.search-clear')?.setAttribute('hidden', '')
+    scheduleSearch('')
+  },
+  'profile-page'(el) { ui.profilePage = el.dataset.page; const screen = appRoot.querySelector('[data-screen="profile"]'); renderTab('profile'); if (screen) screen.scrollTop = 0; screen?.firstElementChild?.nextElementSibling?.classList.add('push-in') },
+  'profile-back'() { ui.profilePage = null; Object.assign(ui.people, { query: '', results: null }); renderTab('profile') },
+  'pref-genre'(el) { if (!togglePref(state, 'genres', el.dataset.value)) toast('You can pick up to 6 genres', { glyph: 'info' }); prefsChanged(); render() },
+  'pref-country'(el) { if (!togglePref(state, 'countries', el.dataset.value)) toast('You can pick up to 5 countries', { glyph: 'info' }); prefsChanged(); render() },
+  'pref-person'(el) {
+    const person = ui.people.results?.find(item => item.id === Number(el.dataset.id))
+    if (!person) return
+    if (!togglePref(state, 'people', { id: person.id, name: person.name, role: person.role }, (a, b) => a.id === b.id)) toast('You can pick up to 12 people', { glyph: 'info' })
+    prefsChanged()
+    render()
+  },
+  'pref-person-remove'(el) { state.prefs.people = state.prefs.people.filter(person => person.name !== el.dataset.name); prefsChanged(); render() },
+  'pref-region'(el) {
+    state.prefs.region = el.dataset.value
+    prefsChanged()
+    render()
+    hydrateDeck(deckState())
+  },
+  'pref-rating'(el) {
+    const value = el.dataset.value || null
+    if (!MAX_RATINGS.some(item => item.value === value) || value === state.prefs.maxRating) return
+    state.prefs.maxRating = value
+    prefsChanged({ clearCatalog: true })
+    fetchMore()
+    render()
+  },
+  'onboard-next'(el) {
+    state.onboardingStep = el.dataset.step
+    if (el.dataset.step === 'calibrate') { resetFeed(); feed.queue = []; state.current = null }
+    save()
+    render()
+    window.scrollTo(0, 0)
+  },
+  'onboard-back'() { state.onboardingStep = 'people'; save(); render() },
+  'finish-onboarding'() { finishOnboarding(); save(); render() },
+  retrain() {
+    if (!confirm('Reset your taste profile? Your watchlist and ratings stay, and movies you passed on can show up again.')) return
+    state.genreWeights = {}
+    state.model = emptyModel()
+    state.decided = Object.keys(state.library)
+    state.recentGenres = []
+    state.tonightHistory = []
+    state.seed = Math.random()
+    state.current = null
+    ui.undo = []
+    save()
+    resetFeed()
+    render()
+    toast('Taste profile reset')
+  },
+  erase() {
+    if (!confirm('Erase all WannaWatch data on this device? This removes your watchlist, ratings and preferences and can’t be undone.')) return
+    clearStorage()
+    state = defaultState()
+    ui.undo = []
+    ui.tab = 'discover'
+    ui.profilePage = null
+    resetFeed({ clearCatalog: true })
+    closeSheet()
+    render()
+  },
+  async signout() {
+    await signOut()
+    toast('Signed out')
+    render()
+  },
+  'open-signin'() { ui.signin = { busy: false, sent: false, error: '' }; ui.sheet = { kind: 'signin' }; renderSheet() },
+  async 'signin-google'() {
+    try { await signInWithGoogle() } catch (error) { ui.signin.error = error.message; renderSheet() }
+  },
+}
+
+document.addEventListener('click', event => {
+  const target = event.target.closest('[data-action]')
+  if (!target || target.disabled) return
+  const handler = actions[target.dataset.action]
+  if (!handler) return
+  if (target.tagName === 'A') return
+  event.preventDefault()
+  handler(target)
+})
+
+document.addEventListener('input', event => {
+  if (event.target.matches('[data-search]')) {
+    appRoot.querySelector('.search-clear')?.toggleAttribute('hidden', !event.target.value)
+    scheduleSearch(event.target.value)
+  } else if (event.target.matches('[data-people-search]')) {
+    schedulePeopleSearch(event.target.value)
+  }
+})
+
+document.addEventListener('submit', async event => {
+  if (!event.target.matches('[data-signin-form]')) return
+  event.preventDefault()
+  const email = new FormData(event.target).get('email')?.toString().trim()
+  if (!email) return
+  ui.signin = { busy: true, sent: false, error: '' }
+  renderSheet()
+  try {
+    await signInWithEmail(email)
+    ui.signin = { busy: false, sent: true, error: '' }
+  } catch (error) {
+    ui.signin = { busy: false, sent: false, error: error.message }
+  }
+  renderSheet()
+})
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && ui.sheet) { closeSheet(); return }
+  if (event.target.closest('input, textarea, select') || ui.sheet) return
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); undo(); return }
+  const deckVisible = (!state.onboarded && state.onboardingStep === 'calibrate') || (state.onboarded && ui.tab === 'discover')
+  if (!deckVisible || event.metaKey || event.ctrlKey || event.altKey) return
+  const action = { ArrowLeft: 'pass', ArrowRight: 'want', ArrowUp: 'seen-like', ArrowDown: 'seen-dislike' }[event.key]
+  if (action && state.current) { event.preventDefault(); flyOut(action) }
+  else if ((event.key === 'Enter' || event.key === ' ') && state.current && (event.target === document.body || event.target.closest('.card.top'))) { event.preventDefault(); openMovie(state.current) }
+})
+
+// ---------------------------------------------------------------- gestures
+
+function gestureFor(dx, dy) {
+  if (Math.hypot(dx, dy) < 24) return null
+  if (Math.abs(dx) >= Math.abs(dy) * 0.9) return dx > 0 ? 'want' : 'pass'
+  return dy < 0 ? 'seen-like' : 'seen-dislike'
+}
+
+document.addEventListener('pointerdown', event => {
+  const card = event.target.closest('.card.top')
+  if (!card || card.dataset.leaving || event.button > 0 || event.target.closest('button, a')) return
+  appRoot.querySelector('.tutorial') && actions['dismiss-tutorial']()
+  drag = { card, id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now(), dx: 0, dy: 0, pendingRender: false }
+  card.setPointerCapture(event.pointerId)
+  card.classList.add('dragging')
+  card.classList.remove('enter')
+  card.style.transition = 'none'
+})
+
+document.addEventListener('pointermove', event => {
+  if (!drag || event.pointerId !== drag.id) return
+  drag.dx = event.clientX - drag.x
+  drag.dy = event.clientY - drag.y
+  const { card, dx, dy } = drag
+  const gesture = gestureFor(dx, dy)
+  const strength = Math.min(1, Math.hypot(dx, dy) / 110)
+  card.style.transform = `translate(${dx}px, ${dy}px) rotate(${dx / 16}deg)`
+  card.dataset.gesture = gesture || ''
+  card.style.setProperty('--strength', String(strength))
+  card.parentElement?.style.setProperty('--progress', String(strength))
+})
+
+function endDrag(event, cancelled = false) {
+  if (!drag || event.pointerId !== drag.id) return
+  const { card, dx, dy, t } = drag
+  const pending = drag.pendingRender
+  drag = null
+  card.classList.remove('dragging')
+  card.parentElement?.style.setProperty('--progress', '0')
+  const distance = Math.hypot(dx, dy)
+  const velocity = distance / Math.max(1, performance.now() - t)
+  const gesture = !cancelled && (distance > 110 || (distance > 45 && velocity > 0.6)) ? gestureFor(dx, dy) : null
+  if (gesture) { flyOut(gesture, card); return }
+  card.style.transition = 'transform .35s cubic-bezier(.2,1.3,.4,1)'
+  card.style.transform = ''
+  card.dataset.gesture = ''
+  card.style.setProperty('--strength', '0')
+  if (!cancelled && distance < 6 && state.current) openMovie(state.current)
+  if (pending) setTimeout(renderDeckViews, 360)
+}
+
+document.addEventListener('pointerup', event => endDrag(event))
+document.addEventListener('pointercancel', event => endDrag(event, true))
+
+// Sheet: drag the handle down to dismiss.
+let sheetDrag = null
+sheetRoot.addEventListener('pointerdown', event => {
+  if (!event.target.closest('[data-sheet-handle]') || event.target.closest('button')) return
+  const sheet = sheetRoot.querySelector('.sheet')
+  sheetDrag = { sheet, y: event.clientY, dy: 0, id: event.pointerId }
+  sheet.setPointerCapture(event.pointerId)
+  sheet.style.transition = 'none'
+})
+sheetRoot.addEventListener('pointermove', event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return
+  sheetDrag.dy = Math.max(0, event.clientY - sheetDrag.y)
+  sheetDrag.sheet.style.transform = `translateY(${sheetDrag.dy}px)`
+})
+const endSheetDrag = event => {
+  if (!sheetDrag || event.pointerId !== sheetDrag.id) return
+  const { sheet, dy } = sheetDrag
+  sheetDrag = null
+  sheet.style.transition = ''
+  sheet.style.transform = ''
+  if (dy > 120) closeSheet()
+}
+sheetRoot.addEventListener('pointerup', endSheetDrag)
+sheetRoot.addEventListener('pointercancel', endSheetDrag)
+
+// ---------------------------------------------------------------- boot
+
+render()
+fetchMore()
+if (state.legacySavedTitles.length || state.prefs.people.some(person => !person.id) || Object.values(state.library).some(entry => !entry.movie?.title)) hydrateLegacy()
+
+watchAuth(async (user, event) => {
+  if (user && ui.sheet?.kind === 'signin') closeSheet()
+  if (user && (event === 'SIGNED_IN' || event === 'INITIAL')) {
+    ui.syncing = true
+    rerenderAll()
+    try {
+      await fullSync(state)
+      save()
+      resetFeed()
+      if (event === 'SIGNED_IN') toast('Signed in. Your library is synced.', { glyph: 'cloud' })
+    } catch (error) {
+      console.warn('[sync] full sync failed', error)
+    }
+    ui.syncing = false
+  }
+  rerenderAll()
+})
