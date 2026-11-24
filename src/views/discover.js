@@ -1,22 +1,26 @@
 import { ACTIONS, CALIBRATION_TARGET } from '../constants.js'
 import { html } from '../lib/html.js'
 import { icon } from '../lib/icons.js'
-import { emptyState, genreLine, metaLine, posterUrl, reasonFor, spinner } from './common.js'
+import { availability, serviceName } from '../recommendations.js'
+import { nextDiscoverTip } from '../store.js'
+import { emptyState, genreLine, metaLine, posterUrl, reasonFor, spinner, tipPopover } from './common.js'
 
-const stamp = action => html`<div class="stamp stamp-${ACTIONS[action].tone}" data-stamp="${action}">${icon(ACTIONS[action].icon)}<span>${ACTIONS[action].label}</span></div>`
+// The "ghost" panel that previews the action while a card is being dragged.
+export const ghostContent = action => html`<strong>${icon(ACTIONS[action].icon)}</strong><span>${ACTIONS[action].label}</span><small>${ACTIONS[action].detail}</small>`
 
 export function movieCard(movie, state, { top = false } = {}) {
   const reason = reasonFor(movie, state)
   const providers = movie.details?.providers?.stream || []
+  const where = availability(movie, state.prefs)
   return html`
-    <article class="card ${top ? 'top' : 'under'}" data-key="tmdb:${movie.id}" ${top ? html`tabindex="0" aria-label="${movie.title}. Swipe or use the buttons below."` : html`aria-hidden="true"`}>
+    <article class="card ${top ? 'top' : 'under'}" data-key="tmdb:${movie.id}" ${top ? html`tabindex="0" aria-label="${movie.title}. Swipe right for watchlist, left to pass, up if you loved it, down if it was not for you. Arrow keys also work."` : html`aria-hidden="true"`}>
       <img class="card-poster" src="${posterUrl(movie, 'w780')}" alt="" draggable="false" decoding="async">
       <div class="card-shade"></div>
       <div class="card-top">
         ${movie.voteAverage ? html`<span class="pill">${icon('starFill')} ${movie.voteAverage.toFixed(1)}</span>` : ''}
+        ${where.mine ? html`<span class="pill pill-service">${icon('play')} On ${serviceName(where.mine.name)}</span>` : where.free ? html`<span class="pill pill-service">${icon('play')} Free on ${serviceName(where.free.name)}</span>` : ''}
         ${reason ? html`<span class="pill pill-tint">${icon('sparkles')} ${reason}</span>` : ''}
       </div>
-      ${top ? html`${stamp('want')}${stamp('pass')}${stamp('seen-like')}${stamp('seen-dislike')}` : ''}
       <div class="card-info">
         <h2 class="card-title">${movie.title}</h2>
         <p class="card-meta">${metaLine(movie)}${movie.genres?.length ? html` · ${genreLine(movie)}` : ''}</p>
@@ -31,17 +35,6 @@ export function movieCard(movie, state, { top = false } = {}) {
     </article>`
 }
 
-export function deckActions() {
-  return html`
-    <div class="deck-actions" role="group" aria-label="Decide on this movie">
-      ${['pass', 'seen-dislike', 'seen-like', 'want'].map(action => html`
-        <button class="deck-btn tone-${ACTIONS[action].tone} ${action === 'pass' || action === 'want' ? 'big' : ''}" data-action="swipe" data-swipe="${action}" aria-label="${ACTIONS[action].label}: ${ACTIONS[action].detail}">
-          <span class="deck-btn-circle">${icon(ACTIONS[action].icon)}</span>
-          <span class="deck-btn-label">${ACTIONS[action].label}</span>
-        </button>`)}
-    </div>`
-}
-
 const tutorial = () => html`
   <div class="tutorial" data-action="dismiss-tutorial">
     <div class="tutorial-card">
@@ -53,7 +46,7 @@ const tutorial = () => html`
         <b class="t-hand"></b>
       </div>
       <h3>Swipe in four directions</h3>
-      <p>Right to save, left to pass. Up or down if you’ve already seen it. Or use the buttons.</p>
+      <p>Right to save, left to pass. Up or down if you’ve already seen it.</p>
       <button class="btn btn-filled">Got It</button>
     </div>
   </div>`
@@ -71,6 +64,7 @@ export function deckArea(deck, state) {
     <div class="deck">
       ${deck.next ? movieCard(deck.next, state) : ''}
       ${movieCard(deck.current, state, { top: true })}
+      <div class="ghost" data-ghost aria-hidden="true"></div>
       ${state.tutorialSeen ? '' : tutorial()}
     </div>`
 }
@@ -88,8 +82,10 @@ export function discoverScreen(ctx) {
           </button>
         </div>
       </header>
-      <div class="deck-wrap" data-deck>${deckArea(deck, state)}</div>
-      ${deck.current ? deckActions() : ''}
+      <div class="deck-wrap" data-deck>
+        ${deckArea(deck, state)}
+        ${deck.current && nextDiscoverTip(state) ? tipPopover(nextDiscoverTip(state)) : ''}
+      </div>
     </div>`
 }
 
@@ -108,6 +104,5 @@ export function calibrationScreen(ctx) {
         <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${CALIBRATION_TARGET}" aria-valuenow="${done}"><span style="width:${(done / CALIBRATION_TARGET) * 100}%"></span></div>
       </div>
       <div class="deck-wrap" data-deck>${deckArea(deck, state)}</div>
-      ${deck.current ? deckActions() : ''}
     </div>`
 }

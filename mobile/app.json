@@ -32,7 +32,8 @@
           "image": "./assets/images/wannawatch-mark.png",
           "imageWidth": 120
         }
-      ]
+      ],
+      "expo-sqlite"
     ],
     "experiments": {
       "typedRoutes": true,

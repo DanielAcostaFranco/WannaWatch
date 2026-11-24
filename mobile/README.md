@@ -1,56 +1,42 @@
-# Welcome to your Expo app 👋
+# WannaWatch for iPhone (Expo)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+The native app version of WannaWatch, built with Expo Router. It shares the web app's logic from `../src` (recommendations, taste model, storage format, TMDB client), so both apps rank and save movies the same way. Data is stored on the phone with `expo-sqlite`'s key-value store.
 
-## Get started
+## Run it on your iPhone with Expo Go
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+You need the **Expo Go** app from the App Store and `TMDB_READ_ACCESS_TOKEN` in the repo's `.env.local`. The Expo dev server also serves the TMDB proxy (`/api/tmdb`, see `metro.config.js`), so there's only one thing to start.
 
 ```bash
-npm run reset-project
+npx expo start            # iPhone and Mac on the same Wi-Fi
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+```bash
+npx expo start --tunnel   # any network: guest, office or hotel Wi-Fi, or mobile data
+```
 
-### Other setup steps
+Scan the QR code with the iPhone Camera and open it in Expo Go. If it stays on "Opening project…", your network probably isolates devices from each other, so use `--tunnel`.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+To use your deployed site's proxy instead, create `mobile/.env.local` with `EXPO_PUBLIC_API_URL=https://your-wannawatch.vercel.app`.
 
-## Learn more
+## Checks
 
-To learn more about developing your project with Expo, look at the following resources:
+```bash
+npx tsc --noEmit   # types
+npx expo lint      # lint
+npx expo-doctor    # dependency health
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+`npx expo start --web` gives a quick browser preview (it saves data in `localStorage` instead of SQLite).
 
-## Join the community
+## Structure
 
-Join our community of developers creating universal apps.
+| Path | Purpose |
+| --- | --- |
+| `src/app/(tabs)/` | Discover (onboarding and swipe deck), Search, Watchlist, Profile |
+| `src/app/movie/[id].tsx` | Movie details sheet: trailer, where to watch, rating, cast |
+| `src/app/genres.tsx`, `people.tsx`, `region.tsx` | Settings sheets |
+| `src/components/swipe-deck.tsx` | Four-way swipe with the ghost preview, stamp and haptics |
+| `src/lib/engine.ts` | App state on top of the shared web logic |
+| `src/lib/ui.tsx` | iOS colors (light and dark) and list, row and button components |
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Screens that read engine state start with `'use no memo'`. The React Compiler would otherwise cache calls like `deck()` and the deck wouldn't advance.

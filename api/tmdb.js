@@ -1,23 +1,27 @@
 const allowedPaths = [
   /^\/discover\/movie$/,
   /^\/trending\/movie\/(?:day|week)$/,
+  /^\/watch\/providers\/movie$/,
   /^\/search\/(?:movie|person)$/,
-  /^\/movie\/\d+(?:\/(?:watch\/providers|videos|reviews|credits|recommendations))?$/,
+  /^\/movie\/\d+(?:\/(?:watch\/providers|videos|reviews|credits|recommendations|release_dates))?$/,
 ]
 
 const allowedParams = new Set([
   'language', 'region', 'include_adult', 'sort_by', 'page', 'query', 'year',
   'vote_count.gte', 'vote_average.gte', 'with_genres', 'without_genres',
-  'with_people', 'with_origin_country', 'with_original_language',
-  'certification_country', 'certification.lte',
+  'with_people', 'with_original_language',
+  'certification_country', 'certification', 'certification.lte',
   'primary_release_date.lte', 'primary_release_date.gte',
-  'watch_region', 'with_watch_monetization_types', 'append_to_response',
+  'watch_region', 'with_watch_providers', 'with_watch_monetization_types', 'append_to_response',
 ])
 
 const allowedAppends = new Set(['videos', 'credits', 'reviews', 'watch/providers', 'release_dates', 'recommendations'])
 
+// Public, read-only, GET-only: allow the Expo app (and its web preview) to call it from another origin.
+const CORS = { 'Access-Control-Allow-Origin': '*' }
+
 const json = (response, status, body, headers = {}) => {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers })
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS, ...headers })
   response.end(JSON.stringify(body))
 }
 
@@ -61,6 +65,7 @@ export default async function handler(request, response) {
     })
     const body = await upstream.text()
     response.writeHead(upstream.status, {
+      ...CORS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': upstream.ok ? 'public, s-maxage=600, stale-while-revalidate=3600' : 'no-store',
     })

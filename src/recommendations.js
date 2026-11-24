@@ -1,4 +1,6 @@
-import { predict } from './model.js'
+import { LENGTH_ANY, MOODS } from './constants.js'
+import { learnedTraits, predict } from './model.js'
+import { ratingAllowed } from './tmdb.js'
 
 export const movieKey = movie => `tmdb:${movie.id}`
 
@@ -9,7 +11,57 @@ const clampWeight = value => Math.max(-5, Math.min(5, value))
 export function isExcluded(movie, state) {
   if (!movie || movie.adult || !movie.poster) return true
   const key = movieKey(movie)
-  return state.decided.includes(key) || Boolean(state.library[key])
+  return state.decided.includes(key) || Boolean(state.library[key]) || !passesGenreFilters(movie, state.prefs) || passesRatingFilter(movie, state.prefs) === false || passesServiceFilter(movie, state.prefs) === false
+}
+
+// Where this movie streams for *me*: on one of my services, or free (with ads) if I count free ones.
+export function availability(movie, prefs = {}) {
+  const stream = movie?.details?.providers?.stream || []
+  const mine = new Set((prefs.services || []).map(service => service.id))
+  return {
+    mine: stream.find(item => mine.has(item.id)) || null,
+    free: prefs.includeFree ? stream.find(item => item.kind === 'free' || item.kind === 'ads') || null : null,
+  }
+}
+
+// "YouTube Free" → "YouTube", "Amazon Prime Video Free with Ads" → "Prime Video" for short labels.
+export const serviceName = name => String(name || '').trim().replace(/\s+(free with ads|with ads|free|premium plus|premium|essential|standard)$/i, '').replace(/^amazon prime video/i, 'Prime Video')
+
+export const servicesActive = (prefs = {}) => Boolean((prefs.services || []).length || prefs.includeFree)
+
+// true / false once details are loaded; null while unknown. Only applies with "only what I can watch".
+export function passesServiceFilter(movie, prefs = {}) {
+  if (!prefs.servicesOnly || !servicesActive(prefs)) return true
+  if (!movie?.details) return null
+  const where = availability(movie, prefs)
+  return Boolean(where.mine || where.free)
+}
+
+// true / false once the movie's real US rating is loaded; null while it's still unknown.
+export function passesRatingFilter(movie, prefs = {}) {
+  if (!prefs.maxRating) return true
+  if (!movie?.details) return null
+  return ratingAllowed(movie.details.certification, prefs.maxRating, { strict: true, mode: prefs.ratingMode })
+}
+
+// With a rating filter or "only what I can watch" on, a card is shown only once its details are checked.
+export const needsDetailsCheck = (movie, prefs = {}) => Boolean(prefs.maxRating || (prefs.servicesOnly && servicesActive(prefs))) && !movie?.details
+export const needsRatingCheck = needsDetailsCheck
+
+// Hidden genres are never shown; in 'only' mode a film needs at least one favorite genre.
+export function passesGenreFilters(movie, prefs = {}) {
+  const genres = movie.allGenres || movie.genres || []
+  if ((prefs.excludedGenres || []).some(genre => genres.includes(genre))) return false
+  if (prefs.genreMode === 'only' && (prefs.genres || []).length && !genres.some(genre => prefs.genres.includes(genre))) return false
+  return true
+}
+
+// What the model has learned beyond explicit choices, used to add adaptive Discover lanes.
+export function learnedFocus(state) {
+  const hidden = state.prefs.excludedGenres || []
+  const people = learnedTraits(state.model, 'person', { limit: 5, min: 0.3 }).likes.map(item => Number(item.value)).filter(Boolean)
+  const genres = Object.entries(state.genreWeights || {}).filter(([genre, weight]) => weight >= 2.5 && !hidden.includes(genre)).sort((a, b) => b[1] - a[1]).map(([genre]) => genre).slice(0, 3)
+  return { people, genres }
 }
 
 function stableNoise(key, seed) {
@@ -30,13 +82,16 @@ export function tasteScore(movie, state) {
   const details = movie.details
   const peopleIds = new Set((prefs.people || []).map(person => person.id))
   const peopleMatch = details ? [...(details.cast || []).slice(0, 10), ...(details.directors || [])].filter(person => peopleIds.has(person.id)).length * 18 : 0
-  const countryMatch = details?.countries?.some(country => prefs.countries.includes(country)) ? 12 : 0
   const quality = (movie.voteAverage || 0) * 2.2
   const confidence = Math.min(8, Math.log10((movie.voteCount || 0) + 1) * 2)
   const exploration = stableNoise(movieKey(movie), state.seed) * 12
-  const modelWeight = Math.min(0.6, (state.model.samples || 0) / 40)
+  // Trust the learned model more as evidence accumulates (up to 85% after ~60 signals).
+  const modelWeight = Math.min(0.85, (state.model.samples || 0) / 70)
+  // Something you can watch right now, at no extra cost, is a better recommendation.
+  const where = details ? availability(movie, prefs) : null
+  const serviceBonus = where?.mine ? 18 : where?.free ? 10 : 0
   const learned = modelWeight * (predict(state.model, movie) * 100 - 50)
-  return learnedGenres + chosenGenres + peopleMatch + countryMatch + quality + confidence + exploration + learned
+  return learnedGenres + chosenGenres + peopleMatch + quality + confidence + exploration + learned + serviceBonus
 }
 
 // Greedy re-rank that penalises repeating the same lead genre back-to-back.
@@ -82,4 +137,92 @@ export const actionWeight = action => ACTION_WEIGHT[action] || 0
 export function ratingDelta(previous, next) {
   const signal = value => (value ? value - 3 : 0)
   return signal(next) - signal(previous)
+}
+
+// "Up to PG-13", "PG-13 only", or "Any rating".
+export function ratingSummary(prefs = {}) {
+  if (!prefs.maxRating) return 'Any rating'
+  return prefs.ratingMode === 'only' ? `${prefs.maxRating} only` : `Up to ${prefs.maxRating}`
+}
+
+// Plain-language summary of what the profile has learned, for the Profile screen.
+export function tasteSummary(state) {
+  const byWeight = Object.entries(state.genreWeights || {}).sort((a, b) => b[1] - a[1])
+  const lovedGenres = byWeight.filter(([, w]) => w >= 2).map(([g]) => g).slice(0, 3)
+  const avoidedGenres = byWeight.filter(([, w]) => w <= -2).map(([g]) => g).reverse().slice(0, 3)
+  const eras = learnedTraits(state.model, 'era', { limit: 2, min: 0.3 })
+  const lengths = learnedTraits(state.model, 'length', { limit: 1, min: 0.3 }).likes.map(item => ({ short: 'shorter films', medium: 'mid-length films', long: 'long epics' })[item.value]).filter(Boolean)
+  return {
+    likes: [...lovedGenres, ...eras.likes.map(item => `${item.value} movies`), ...lengths],
+    dislikes: [...avoidedGenres, ...eras.dislikes.map(item => `${item.value} movies`)],
+    signals: state.model.samples || 0,
+  }
+}
+
+// ---- Tonight: three picks you can start right now, with optional mood / time / company refinements.
+
+const formatMinutes = minutes => (minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`)
+
+// Sensible starting point from the clock: a late weeknight suggests something shorter.
+// maxMinutes: null = any length.
+export function defaultTonightOptions(now = new Date(), remembered = {}) {
+  const lateWeeknight = now.getDay() >= 0 && now.getDay() <= 4 && now.getHours() >= 21
+  return { mood: remembered.mood || null, company: remembered.company || null, maxMinutes: lateWeeknight ? 105 : null }
+}
+
+// How many of the mood's genres a film has; -1 if it has a genre that clashes with the mood.
+export function moodFit(movie, mood) {
+  if (!mood || !MOODS[mood]) return 0
+  const genres = movie.allGenres || movie.genres || []
+  if (genres.some(genre => (MOODS[mood].avoid || []).includes(genre))) return -1
+  return genres.filter(genre => MOODS[mood].genres.includes(genre)).length
+}
+
+// candidates should have details loaded (runtime, providers, rating). Returns up to `count` picks.
+export function tonightPicks(candidates, state, options = {}, count = 3) {
+  const { mood = null, company = null } = options
+  const maxMinutes = options.maxMinutes == null || options.maxMinutes >= LENGTH_ANY ? Infinity : options.maxMinutes
+  const prefs = state.prefs
+  const pool = candidates.filter(movie => {
+    if (!movie || isExcluded(movie, state) || state.tonightHistory.includes(movieKey(movie))) return false
+    const runtime = movie.details?.runtime || 0
+    if (runtime && runtime > maxMinutes) return false
+    const genres = movie.allGenres || movie.genres || []
+    if (company === 'family') {
+      if (genres.includes('Horror')) return false
+      const cert = movie.details?.certification
+      if (cert && !['G', 'PG', 'PG-13'].includes(cert)) return false
+    }
+    return true
+  })
+  // With a mood chosen, stick to films that fit it whenever there are enough.
+  // Clashing films are dropped outright; with enough fitting ones, only those are used.
+  const compatible = mood ? pool.filter(movie => moodFit(movie, mood) >= 0) : pool
+  const fitting = mood ? compatible.filter(movie => moodFit(movie, mood) > 0) : pool
+  const base = fitting.length >= count ? fitting : compatible
+  const scored = base.map(movie => {
+    const where = availability(movie, prefs)
+    const genres = movie.allGenres || movie.genres || []
+    let score = tonightScore(movie, state) + moodFit(movie, mood) * 12 + (where.mine ? 30 : where.free ? 18 : 0)
+    if (company === 'family' && genres.some(genre => ['Family', 'Animation'].includes(genre))) score += 15
+    if (company === 'couple' && genres.some(genre => ['Romance', 'Comedy'].includes(genre))) score += 8
+    return { movie, score, where }
+  }).sort((a, b) => b.score - a.score || a.movie.id - b.movie.id)
+  // Three different flavours rather than three of the same lead genre.
+  const picks = []
+  for (const item of scored) {
+    if (picks.length >= count) break
+    if (picks.some(pick => pick.movie.genres?.[0] === item.movie.genres?.[0])) continue
+    picks.push(item)
+  }
+  for (const item of scored) { if (picks.length >= count) break; if (!picks.includes(item)) picks.push(item) }
+  return picks.map(({ movie, where }) => {
+    const reasons = []
+    if (where.mine) reasons.push(`On ${serviceName(where.mine.name)}`)
+    else if (where.free) reasons.push(`Free on ${serviceName(where.free.name)}`)
+    else if (movie.details?.providers?.stream?.length) reasons.push(`Streaming on ${serviceName(movie.details.providers.stream[0].name)}`)
+    if (movie.details?.runtime) reasons.push(formatMinutes(movie.details.runtime))
+    if (mood && moodFit(movie, mood) > 0) reasons.push(MOODS[mood].label)
+    return { movie, where, reasons }
+  })
 }

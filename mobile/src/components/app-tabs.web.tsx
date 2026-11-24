@@ -1,91 +1,38 @@
-import {
-  Tabs,
-  TabList,
-  TabTrigger,
-  TabSlot,
-  TabTriggerSlotProps,
-  TabListProps,
-} from 'expo-router/ui';
-import { Pressable, View, StyleSheet } from 'react-native';
+import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { ThemedText } from './themed-text';
-import { ThemedView } from './themed-view';
+import { usePalette } from '@/lib/ui';
 
-import { MaxContentWidth, Spacing } from '@/constants/theme';
-
+// Web preview only: a bottom tab bar that mimics the iOS one.
 export default function AppTabs() {
+  const p = usePalette();
   return (
     <Tabs>
-      <TabSlot style={{ height: '100%' }} />
+      <TabSlot style={{ flex: 1 }} />
       <TabList asChild>
-        <CustomTabList>
-          <TabTrigger name="discover" href="/" asChild>
-            <TabButton>✦  Discover</TabButton>
-          </TabTrigger>
-          <TabTrigger name="search" href="/search" asChild>
-            <TabButton>⌕  Search</TabButton>
-          </TabTrigger>
-          <TabTrigger name="watchlist" href="/watchlist" asChild>
-            <TabButton>♡  Watchlist</TabButton>
-          </TabTrigger>
-          <TabTrigger name="profile" href="/profile" asChild>
-            <TabButton>◯  Profile</TabButton>
-          </TabTrigger>
-        </CustomTabList>
+        <View style={StyleSheet.flatten([styles.bar, { backgroundColor: p.elevated, borderTopColor: p.separator }])}>
+          <TabTrigger name="index" href="/" asChild><TabButton glyph="✦">Discover</TabButton></TabTrigger>
+          <TabTrigger name="search" href="/search" asChild><TabButton glyph="⌕">Search</TabButton></TabTrigger>
+          <TabTrigger name="watchlist" href="/watchlist" asChild><TabButton glyph="⌑">Watchlist</TabButton></TabTrigger>
+          <TabTrigger name="profile" href="/profile" asChild><TabButton glyph="◯">Profile</TabButton></TabTrigger>
+        </View>
       </TabList>
     </Tabs>
   );
 }
 
-export function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+function TabButton({ children, isFocused, glyph, ref: _ref, ...props }: TabTriggerSlotProps & { glyph: string }) {
+  const p = usePalette();
+  const color = isFocused ? p.tint : p.gray;
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
-      <ThemedView
-        type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
-        style={styles.tabButtonView}>
-        <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
-          {children}
-        </ThemedText>
-      </ThemedView>
+    <Pressable {...props} style={styles.tab}>
+      <Text style={{ color, fontSize: 20 }}>{glyph}</Text>
+      <Text style={{ color, fontSize: 10, fontWeight: '500' }}>{children}</Text>
     </Pressable>
   );
 }
 
-export function CustomTabList(props: TabListProps) {
-  return (
-    <View {...props} style={styles.tabListContainer}>
-      <ThemedView type="backgroundElement" style={styles.innerContainer}>
-        {props.children}
-      </ThemedView>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  tabListContainer: {
-    position: 'absolute',
-    width: '100%',
-    padding: Spacing.three,
-    justifyContent: 'center',
-    alignItems: 'center',
-    flexDirection: 'row',
-  },
-  innerContainer: {
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.five,
-    borderRadius: Spacing.five,
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexGrow: 1,
-    gap: Spacing.two,
-    maxWidth: MaxContentWidth,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
-  tabButtonView: {
-    paddingVertical: Spacing.one,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Spacing.three,
-  },
+  bar: { flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: StyleSheet.hairlineWidth, paddingBottom: 6 },
+  tab: { flex: 1, alignItems: 'center', paddingVertical: 6, gap: 2 },
 });

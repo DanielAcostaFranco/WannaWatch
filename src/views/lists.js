@@ -1,7 +1,8 @@
 import { html } from '../lib/html.js'
 import { icon } from '../lib/icons.js'
-import { libraryEntry, seenEntries, watchlistEntries } from '../store.js'
-import { emptyState, genreLine, largeTitle, poster, spinner, staticStars } from './common.js'
+import { libraryEntry, seenEntries, tipVisible, watchlistEntries } from '../store.js'
+import { TIPS } from '../constants.js'
+import { emptyState, genreLine, largeTitle, poster, spinner, staticStars, tipCard } from './common.js'
 
 function movieRow(movie, state, { trailing = '', badges = true } = {}) {
   const entry = libraryEntry(state, movie)
@@ -46,6 +47,7 @@ export function searchResults(ctx) {
   if (ui.trending.error) return emptyState({ glyph: 'cloud', title: 'Can’t load trending movies', body: ui.trending.error })
   if (!ui.trending.items) return html`<div class="center pad">${spinner('Loading')}</div>`
   return html`
+    ${tipVisible(state, TIPS.search.id) ? tipCard(TIPS.search) : ''}
     <h2 class="section-heading">Trending This Week</h2>
     <div class="poster-grid">
       ${ui.trending.items.slice(0, 18).map(movie => html`
@@ -64,6 +66,7 @@ export function libraryScreen(ctx) {
   const entries = segment === 'watchlist' ? want : seen
   return html`
     ${largeTitle('Watchlist')}
+    ${tipVisible(state, TIPS.library.id) ? tipCard(TIPS.library) : ''}
     <div class="segmented-wrap">
       <div class="segmented wide" role="tablist">
         <button role="tab" class="${segment === 'watchlist' ? 'on' : ''}" aria-selected="${String(segment === 'watchlist')}" data-action="segment" data-segment="watchlist">To Watch${want.length ? ` (${want.length})` : ''}</button>

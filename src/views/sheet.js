@@ -1,11 +1,11 @@
-import { REGIONS } from '../constants.js'
+import { REGIONS, TIPS } from '../constants.js'
 import { html } from '../lib/html.js'
 import { icon } from '../lib/icons.js'
-import { libraryEntry } from '../store.js'
+import { libraryEntry, tipVisible } from '../store.js'
 import { imageUrl } from '../tmdb.js'
-import { genreLine, metaLine, poster, posterUrl, spinner, stars } from './common.js'
+import { genreLine, metaLine, poster, posterUrl, spinner, stars, tipCard } from './common.js'
 
-function providerGroup(title, items) {
+function providerGroup(title, items, mine = new Set()) {
   if (!items?.length) return ''
   return html`
     <div class="list-group">
@@ -14,7 +14,7 @@ function providerGroup(title, items) {
         ${items.map(item => html`
           <a class="row row-link" href="${item.url}" target="_blank" rel="noopener noreferrer">
             ${item.logo ? html`<img class="provider-logo" src="${item.logo}" alt="">` : html`<span class="provider-logo">${icon('tv')}</span>`}
-            <span class="row-title">${item.name}</span>
+            <span class="row-text"><span class="row-title">${item.name}</span>${mine.has(item.id) ? html`<span class="row-subtitle tint">Your service</span>` : item.kind === 'ads' ? html`<span class="row-subtitle">Free with ads</span>` : item.kind === 'free' ? html`<span class="row-subtitle">Free</span>` : ''}</span>
             <span class="row-accessory">${icon('external')}</span>
           </a>`)}
       </div>
@@ -36,14 +36,15 @@ function providerStrip(items) {
     </div>`
 }
 
-function whereToWatch(movie, region) {
+function whereToWatch(movie, region, prefs = {}) {
+  const mine = new Set((prefs.services || []).map(service => service.id))
   const providers = movie.details?.providers
   if (!providers) return ''
   const any = providers.stream.length || providers.rent.length || providers.buy.length
   return html`
     <section class="sheet-section">
       <h3 class="section-title">Where to Watch <small>${REGIONS[region] || region}</small></h3>
-      ${any ? html`${providerGroup('Stream', providers.stream)}${providerStrip([...providers.rent, ...providers.buy])}`
+      ${any ? html`${providerGroup('Stream', [...providers.stream].sort((a, b) => Number(mine.has(b.id)) - Number(mine.has(a.id))), mine)}${providerStrip([...providers.rent, ...providers.buy])}`
         : html`<p class="muted">Not available to stream in ${REGIONS[region] || region} right now.</p>`}
       <p class="fine-print">Availability from <a href="${providers.link}" target="_blank" rel="noopener noreferrer">JustWatch via TMDB</a>.</p>
     </section>`
@@ -111,6 +112,7 @@ export function movieSheet(ctx) {
         ${details?.tagline ? html`<p class="tagline">${details.tagline}</p>` : ''}
         ${movie.overview ? html`<p class="overview">${movie.overview}</p>` : ''}
 
+        ${tipVisible(state, TIPS.sheet.id) ? html`<div class="sheet-tip">${tipCard(TIPS.sheet)}</div>` : ''}
         <section class="sheet-section">
           <h3 class="section-title">Have You Seen It?</h3>
           <div class="list inset">
@@ -128,7 +130,7 @@ export function movieSheet(ctx) {
           </div>
         </section>
 
-        ${details ? html`${whereToWatch(movie, state.prefs.region)}${castSection(movie)}` : ui.sheet.error
+        ${details ? html`${whereToWatch(movie, state.prefs.region, state.prefs)}${castSection(movie)}` : ui.sheet.error
           ? html`<p class="muted center">${ui.sheet.error}</p>`
           : html`<div class="center pad">${spinner('Loading details')}</div>`}
 

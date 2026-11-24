@@ -19,6 +19,7 @@ test('only app-used TMDB paths can be requested', () => {
   assert.equal(tmdbRequestUrl('/api/tmdb?path=/movie/42/account_states'), null)
   assert.equal(tmdbRequestUrl('/api/tmdb?path=/discover/movie&page=999'), null)
   assert.equal(tmdbRequestUrl('/api/tmdb?path=/trending/movie/week')?.pathname, '/3/trending/movie/week')
+  assert.equal(tmdbRequestUrl('/api/tmdb?path=/movie/42/release_dates')?.pathname, '/3/movie/42/release_dates')
 })
 
 test('only known filters and appended resources are forwarded', () => {

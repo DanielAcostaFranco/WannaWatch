@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { html, raw } from './lib/html.js'
-import { diverseRank, isExcluded, movieKey, pickTonight, tasteScore } from './recommendations.js'
-import { applySwipe, clearSeen, defaultState, migrateLegacy, normalize, setRating, setSeen, setWatchlist, togglePref, watchlistEntries } from './store.js'
-import { discoveryLanes, mapMovie } from './tmdb.js'
+import { availability, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, needsRatingCheck, passesRatingFilter, tonightPicks, movieKey, pickTonight, tasteScore } from './recommendations.js'
+import { predict } from './model.js'
+import { applySwipe, clearSeen, defaultState, dismissTip, genreState, setGenreState, migrateLegacy, nextDiscoverTip, normalize, resetTips, setRating, setSeen, setWatchlist, tipVisible, togglePref, watchlistEntries } from './store.js'
+import { discoveryLanes, filterParams, mapMovie, ratingAllowed, usCertificationFrom, verifyRatings } from './tmdb.js'
 
 const film = (id, extra = {}) => ({ id, title: `Film ${id}`, year: '2020', genres: ['Drama'], poster: '/p.jpg', voteAverage: 7, voteCount: 500, popularity: 20, ...extra })
 
@@ -109,7 +110,7 @@ test('tonight prefers something you can stream and skips previous picks', () => 
 test('legacy prototype data is migrated', () => {
   const state = migrateLegacy({
     calibrated: true,
-    preferences: { genres: ['Sci-fi', 'Drama'], countries: ['France', 'Atlantis'], actors: ['Emma Stone'], directors: [], region: 'MX' },
+    preferences: { genres: ['Sci-fi', 'Drama'], actors: ['Emma Stone'], directors: [], region: 'MX' },
     ratings: { 'tmdb:42': 5, 'title:arrival:2016': 4 },
     decidedKeys: ['tmdb:42', 'title:past lives:2023'],
     saved: ['Arrival', 'Arrival'],
@@ -117,7 +118,6 @@ test('legacy prototype data is migrated', () => {
   })
   assert.equal(state.onboarded, true)
   assert.deepEqual(state.prefs.genres, ['Sci-Fi', 'Drama'])
-  assert.deepEqual(state.prefs.countries, ['FR'])
   assert.equal(state.prefs.region, 'MX')
   assert.deepEqual(state.prefs.people, [{ id: null, name: 'Emma Stone', role: 'Actor' }])
   assert.deepEqual(state.decided, ['tmdb:42'])
@@ -127,14 +127,14 @@ test('legacy prototype data is migrated', () => {
 })
 
 test('discovery honours the maximum rating and personal lanes', () => {
-  const lanes = discoveryLanes({ genres: ['Drama'], countries: ['KR'], people: [{ id: 137427, name: 'Denis Villeneuve' }], maxRating: 'PG-13' })
-  assert.deepEqual(lanes.map(lane => lane.id), ['popular', 'acclaimed', 'recent', 'genres', 'people', 'countries'])
+  const lanes = discoveryLanes({ genres: ['Drama'], people: [{ id: 137427, name: 'Denis Villeneuve' }], maxRating: 'PG-13' })
+  assert.deepEqual(lanes.map(lane => lane.id), ['popular', 'acclaimed', 'recent', 'genres', 'people'])
   for (const lane of lanes) {
     assert.equal(lane.params['certification.lte'], 'PG-13')
     assert.ok(lane.params['primary_release_date.lte'], 'unreleased films are excluded')
   }
   assert.equal(lanes.find(lane => lane.id === 'genres').params.with_genres, '18')
-  assert.equal(discoveryLanes({ genres: [], countries: [], people: [], maxRating: null })[0].params.certification_country, undefined)
+  assert.equal(discoveryLanes({ genres: [], people: [], maxRating: null })[0].params.certification_country, undefined)
 })
 
 test('TMDB results map to app movies', () => {
@@ -147,4 +147,220 @@ test('html template escapes untrusted text', () => {
   const title = '<img src=x onerror=alert(1)>"'
   assert.equal(String(html`<h2 title="${title}">${title}</h2>`), '<h2 title="&lt;img src=x onerror=alert(1)&gt;&quot;">&lt;img src=x onerror=alert(1)&gt;&quot;</h2>')
   assert.equal(String(html`<p>${raw('<b>ok</b>')}${[1, 2]}${false}${null}</p>`), '<p><b>ok</b>12</p>')
+})
+
+test('rating limit hides R and NC-17 but keeps films within the limit', () => {
+  assert.equal(ratingAllowed('R', 'PG-13'), false)
+  assert.equal(ratingAllowed('NC-17', 'PG-13'), false)
+  assert.equal(ratingAllowed('PG-13', 'PG-13'), true)
+  assert.equal(ratingAllowed('PG', 'PG-13'), true)
+  assert.equal(ratingAllowed('R', null), true, 'no limit shows everything')
+  assert.equal(ratingAllowed('', 'PG-13'), true, 'unrated films pass by default')
+  assert.equal(ratingAllowed('', 'PG-13', { strict: true }), false)
+})
+
+test('normalize repairs missing or broken tip state', () => {
+  assert.deepEqual(normalize({}).tips, { seen: [], swipes: 0 })
+  assert.deepEqual(normalize({ tips: null }).tips, { seen: [], swipes: 0 })
+  assert.deepEqual(normalize({ tips: { seen: ['undo', 7, null], swipes: -3 } }).tips, { seen: ['undo'], swipes: 0 })
+  assert.deepEqual(normalize({ tips: { seen: ['search'], swipes: 4.7 } }).tips, { seen: ['search'], swipes: 4 })
+})
+
+test('Discover tips appear in order, each after enough swipes', () => {
+  const state = defaultState()
+  assert.equal(nextDiscoverTip(state), null, 'no tips during onboarding')
+  state.onboarded = true
+  assert.equal(nextDiscoverTip(state), null, 'waits for the swipe tutorial')
+  state.tutorialSeen = true
+  assert.equal(nextDiscoverTip(state).id, 'tap-card')
+  dismissTip(state, 'tap-card')
+  assert.equal(nextDiscoverTip(state), null)
+  state.tips.swipes = 2
+  assert.equal(nextDiscoverTip(state).id, 'undo')
+  dismissTip(state, 'undo')
+  state.tips.swipes = 2
+  assert.equal(nextDiscoverTip(state), null)
+  state.tips.swipes = 3
+  assert.equal(nextDiscoverTip(state).id, 'tonight')
+  dismissTip(state, 'tonight')
+  state.tips.swipes = 50
+  assert.equal(nextDiscoverTip(state), null, 'all seen')
+  resetTips(state)
+  assert.equal(nextDiscoverTip(state).id, 'tap-card')
+})
+
+test('inline tips show once after onboarding until dismissed', () => {
+  const state = defaultState()
+  assert.equal(tipVisible(state, 'search'), false)
+  state.onboarded = true
+  assert.equal(tipVisible(state, 'search'), true)
+  dismissTip(state, 'search')
+  dismissTip(state, 'search')
+  assert.equal(tipVisible(state, 'search'), false)
+  assert.deepEqual(state.tips.seen, ['search'])
+})
+
+test('rating filter: "up to" vs "only"', () => {
+  assert.deepEqual(filterParams({ maxRating: 'PG-13', ratingMode: 'max' }), { certification_country: 'US', 'certification.lte': 'PG-13' })
+  assert.deepEqual(filterParams({ maxRating: 'PG-13', ratingMode: 'only' }), { certification_country: 'US', certification: 'PG-13' })
+  assert.equal(ratingAllowed('PG', 'PG-13', { mode: 'only' }), false)
+  assert.equal(ratingAllowed('PG-13', 'PG-13', { mode: 'only' }), true)
+  assert.equal(ratingAllowed('', 'PG-13', { mode: 'only' }), false, 'unrated never matches an exact rating')
+  assert.equal(ratingAllowed('PG', 'PG-13', { mode: 'max' }), true)
+})
+
+test('hidden genres and "only these genres" filter TMDB queries and the deck', () => {
+  const prefs = { genres: ['Comedy'], genreMode: 'only', excludedGenres: ['Horror', 'War'], people: [] }
+  assert.deepEqual(filterParams(prefs), { without_genres: '27,10752', with_genres: '35' })
+  const lanes = discoveryLanes(prefs)
+  assert.ok(lanes.every(lane => lane.params.without_genres === '27,10752' && lane.params.with_genres === '35'))
+  assert.equal(lanes.some(lane => lane.id === 'genres'), false, 'no separate favorites lane in only mode')
+
+  const state = defaultState()
+  state.prefs = { ...state.prefs, ...prefs }
+  assert.equal(isExcluded(film(1, { genres: ['Comedy'], allGenres: ['Comedy', 'Romance', 'Drama', 'Horror'] }), state), true, 'a hidden 4th genre still hides it')
+  assert.equal(isExcluded(film(2, { genres: ['Drama'] }), state), true, 'not a favorite in only mode')
+  assert.equal(isExcluded(film(3, { genres: ['Comedy', 'Drama'] }), state), false)
+  state.prefs.genreMode = 'prefer'
+  assert.equal(isExcluded(film(2, { genres: ['Drama'] }), state), false, 'prefer mode allows other genres')
+})
+
+test('a genre is either a favorite or hidden, never both', () => {
+  const state = defaultState()
+  setGenreState(state, 'Horror', 'favorite')
+  setGenreState(state, 'Horror', 'hidden')
+  assert.equal(genreState(state, 'Horror'), 'hidden')
+  assert.deepEqual(state.prefs.genres, [])
+  setGenreState(state, 'Horror', null)
+  assert.equal(genreState(state, 'Horror'), null)
+})
+
+test('the model learns a liked director and ranks their next film higher', () => {
+  const state = defaultState()
+  const director = { id: 525, name: 'Christopher Nolan' }
+  const withDetails = (id, people) => film(id, { genres: ['Drama'], details: { runtime: 130, countries: ['US'], cast: [], directors: people } })
+  setSeen(state, withDetails(10, [director]), 'seen-like')
+  setRating(state, withDetails(11, [director]), 5)
+  const nolan = withDetails(12, [director])
+  const other = withDetails(13, [{ id: 999, name: 'Someone Else' }])
+  assert.ok(predict(state.model, nolan) > predict(state.model, other))
+  assert.deepEqual(learnedFocus(state).people, [525])
+})
+
+test('star ratings are graded: 3 stars teaches less than 5 stars', () => {
+  const five = defaultState(); const three = defaultState()
+  const movie = film(20, { genres: ['Western'] })
+  setRating(five, movie, 5)
+  setRating(three, movie, 3)
+  assert.ok(five.model.weights['genre:Western'] > three.model.weights['genre:Western'])
+})
+
+test('upgrading the model format retrains it from saved ratings', () => {
+  const state = defaultState()
+  setRating(state, film(30, { genres: ['Comedy'], year: '1994' }), 5)
+  const old = JSON.parse(JSON.stringify(state))
+  old.model = { version: 3, weights: {}, bias: 0, samples: 0 }
+  const upgraded = normalize(old)
+  assert.equal(upgraded.model.version, 4)
+  assert.ok(upgraded.model.samples > 0)
+  assert.ok(upgraded.model.weights['era:1990s'] > 0)
+})
+
+test('a movie\'s rating is its strictest real US rating, and NR counts as unknown', () => {
+  const us = list => ({ results: [{ iso_3166_1: 'US', release_dates: list.map(certification => ({ certification })) }] })
+  assert.equal(usCertificationFrom(us(['PG', 'PG-13'])), 'PG-13', 'Spider-Man: TV cut PG, theatrical PG-13')
+  assert.equal(usCertificationFrom(us(['NR', 'PG-13'])), 'PG-13', 'Casino Royale')
+  assert.equal(usCertificationFrom(us(['NR', 'NR'])), '', '9 Songs is not "below G"')
+  assert.equal(usCertificationFrom(us(['', 'PG'])), 'PG')
+})
+
+test('with a rating filter, cards wait for their real rating and fail if it is too high', () => {
+  const state = defaultState()
+  state.prefs.maxRating = 'PG'
+  const unknown = film(40)
+  assert.equal(needsRatingCheck(unknown, state.prefs), true)
+  assert.equal(passesRatingFilter(unknown, state.prefs), null)
+  assert.equal(isExcluded(film(41, { details: { certification: 'PG-13' } }), state), true)
+  assert.equal(isExcluded(film(42, { details: { certification: '' } }), state), true, 'unrated is hidden when a rating is chosen')
+  assert.equal(isExcluded(film(43, { details: { certification: 'G' } }), state), false)
+  state.prefs.maxRating = null
+  assert.equal(needsRatingCheck(unknown, state.prefs), false, 'no filter: nothing to wait for')
+})
+
+test('search and trending results are re-checked against the real rating', async () => {
+  const movies = [film(1), film(2), film(3)]
+  const certs = { 1: 'PG', 2: 'PG-13', 3: '' }
+  const kept = await verifyRatings(movies, { maxRating: 'PG', ratingMode: 'max' }, movie => certs[movie.id])
+  assert.deepEqual(kept.map(movie => movie.id), [1])
+  assert.equal((await verifyRatings(movies, { maxRating: null }, () => 'R')).length, 3)
+})
+
+const netflix = { id: 8, name: 'Netflix', kind: 'subscription' }
+const tubi = { id: 73, name: 'Tubi TV', kind: 'ads' }
+const onService = (id, stream, extra = {}) => film(id, { details: { runtime: 100, certification: 'PG-13', providers: { stream, rent: [], buy: [] } }, ...extra })
+
+test('My Services: filters, lanes and what counts as "can watch now"', () => {
+  const prefs = { genres: [], people: [], region: 'MX', services: [{ id: 8, name: 'Netflix' }, { id: 337, name: 'Disney Plus' }], includeFree: true, servicesOnly: false }
+  const lanes = discoveryLanes(prefs)
+  assert.equal(lanes.find(lane => lane.id === 'my-services').params.with_watch_providers, '8|337')
+  assert.equal(lanes.find(lane => lane.id === 'free').params.with_watch_monetization_types, 'free|ads')
+  assert.deepEqual(filterParams({ ...prefs, servicesOnly: true }), { watch_region: 'MX', with_watch_providers: '8|337' })
+  assert.deepEqual(filterParams({ region: 'US', services: [], includeFree: true, servicesOnly: true }), { watch_region: 'US', with_watch_monetization_types: 'free|ads' })
+
+  assert.equal(availability(onService(1, [netflix]), prefs).mine.name, 'Netflix')
+  assert.equal(availability(onService(2, [tubi]), prefs).free.name, 'Tubi TV')
+  assert.equal(availability(onService(2, [tubi]), { ...prefs, includeFree: false }).free, null)
+
+  const state = defaultState()
+  state.prefs = { ...state.prefs, ...prefs, servicesOnly: true, includeFree: false }
+  assert.equal(isExcluded(onService(3, [tubi]), state), true, 'only my subscriptions')
+  assert.equal(isExcluded(onService(4, [netflix]), state), false)
+  assert.equal(needsRatingCheck(film(5), state.prefs), true, 'wait for availability before showing')
+})
+
+test('Tonight gives three different picks, preferring what I can watch now', () => {
+  const state = defaultState()
+  state.prefs.services = [{ id: 8, name: 'Netflix' }]
+  const candidates = [
+    onService(1, [], { genres: ['Drama'], voteAverage: 8.5 }),
+    onService(2, [netflix], { genres: ['Comedy'] }),
+    onService(3, [netflix], { genres: ['Comedy'] }),
+    onService(4, [netflix], { genres: ['Action'] }),
+    onService(5, [netflix], { genres: ['Drama'] }),
+  ]
+  const picks = tonightPicks(candidates, state)
+  assert.equal(picks.length, 3)
+  assert.ok(picks.every(pick => pick.where.mine), 'all on my service')
+  assert.equal(new Set(picks.map(pick => pick.movie.genres[0])).size, 3, 'three different lead genres')
+  assert.deepEqual(picks[0].reasons.slice(0, 2), ['On Netflix', '1h 40m'])
+})
+
+test('Tonight chips: time, mood and family filters', () => {
+  const state = defaultState()
+  const long = film(1, { genres: ['Comedy'], details: { runtime: 170, certification: 'PG', providers: { stream: [], rent: [], buy: [] } } })
+  const comedy = film(2, { genres: ['Comedy'], details: { runtime: 95, certification: 'PG', providers: { stream: [], rent: [], buy: [] } } })
+  const horror = film(3, { genres: ['Horror'], details: { runtime: 95, certification: 'R', providers: { stream: [], rent: [], buy: [] } } })
+  const drama = film(4, { genres: ['Drama'], details: { runtime: 95, certification: 'PG-13', providers: { stream: [], rent: [], buy: [] } } })
+  assert.deepEqual(tonightPicks([long, comedy], state, { maxMinutes: 105 }).map(p => p.movie.id), [2])
+  assert.equal(tonightPicks([long, comedy], state, { maxMinutes: null }).length, 2, 'slider at the far right: any length')
+  assert.deepEqual(tonightPicks([comedy, horror, drama], state, { company: 'family' }).map(p => p.movie.id).sort(), [2, 4])
+  assert.equal(tonightPicks([drama, comedy, horror], state, { mood: 'laugh' }, 1)[0].movie.id, 2)
+})
+
+test('Tonight starts shorter on a late weeknight and remembers your chips', () => {
+  assert.equal(defaultTonightOptions(new Date(2026, 10, 24, 22, 30)).maxMinutes, 105, 'Tuesday 10:30pm')
+  assert.equal(defaultTonightOptions(new Date(2026, 10, 28, 16, 0)).maxMinutes, null, 'Saturday afternoon')
+  assert.deepEqual(defaultTonightOptions(new Date(2026, 10, 28, 16, 0), { mood: 'laugh', company: 'family' }), { mood: 'laugh', company: 'family', maxMinutes: null })
+})
+
+test('a mood never suggests something that clashes with it', () => {
+  const state = defaultState()
+  const details = { runtime: 90, certification: 'PG-13', providers: { stream: [], rent: [], buy: [] } }
+  const warAnimation = film(1, { genres: ['Animation', 'Drama', 'War'], voteAverage: 9, details })
+  const romcom = film(2, { genres: ['Comedy', 'Romance'], details })
+  const family = film(3, { genres: ['Family', 'Animation'], details })
+  const music = film(4, { genres: ['Music'], details })
+  const ids = tonightPicks([warAnimation, romcom, family, music], state, { mood: 'easy' }).map(pick => pick.movie.id)
+  assert.equal(ids.includes(1), false, 'Grave of the Fireflies is not an easy watch')
+  assert.equal(ids.length, 3)
 })

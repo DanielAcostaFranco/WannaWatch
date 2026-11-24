@@ -115,7 +115,7 @@ export async function fullSync(state) {
   warn('pull profile', profile.error); warn('pull watchlist', watchlist.error); warn('pull interactions', interactions.error)
 
   const remotePrefs = profile.data?.preferences
-  const localEmpty = !state.prefs.genres.length && !state.prefs.people.length && !state.prefs.countries.length
+  const localEmpty = !state.prefs.genres.length && !state.prefs.people.length
   if (remotePrefs && Array.isArray(remotePrefs.people) && localEmpty) state.prefs = { ...state.prefs, ...remotePrefs }
   if (profile.data?.onboarding_completed) { state.onboarded = true; state.onboardingStep = 'done' }
 

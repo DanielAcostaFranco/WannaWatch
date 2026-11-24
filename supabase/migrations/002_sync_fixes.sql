@@ -10,3 +10,15 @@ alter table public.user_interactions add column if not exists rating smallint ch
 alter table public.user_interactions drop constraint if exists user_interactions_action_check;
 alter table public.user_interactions add constraint user_interactions_action_check
   check (action in ('loved', 'hated', 'unknown', 'watchlist', 'passed', 'seen'));
+
+-- One interaction row per user and movie so ratings/reactions upsert in place.
+-- (001 declares this, but projects created before it can be missing it.)
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.user_interactions'::regclass and contype = 'u'
+      and pg_get_constraintdef(oid) = 'UNIQUE (user_id, movie_id)'
+  ) then
+    alter table public.user_interactions add constraint user_interactions_user_id_movie_id_key unique (user_id, movie_id);
+  end if;
+end $$;

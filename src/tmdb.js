@@ -6,9 +6,13 @@ export class TmdbError extends Error {
 
 const cache = new Map()
 
+// Origin of the /api/tmdb proxy. Empty = same origin (web); the Expo app sets it to the dev server or deployment.
+let apiBase = ''
+export function setApiBase(base) { apiBase = (base || '').replace(/\/$/, ''); cache.clear() }
+
 async function get(path, params = {}) {
   const query = new URLSearchParams({ path, language: 'en-US', ...params })
-  const url = `/api/tmdb?${query}`
+  const url = `${apiBase}/api/tmdb?${query}`
   if (cache.has(url)) return cache.get(url)
   const request = fetch(url).then(async response => {
     if (!response.ok) {
@@ -34,6 +38,7 @@ export function mapMovie(raw) {
     year: (raw.release_date || '').slice(0, 4),
     releaseDate: raw.release_date || '',
     genres: genreNames.slice(0, 3),
+    allGenres: genreNames,
     overview: raw.overview || '',
     poster: raw.poster_path || '',
     backdrop: raw.backdrop_path || '',
@@ -47,7 +52,7 @@ export function mapMovie(raw) {
 
 // The subset of a movie worth persisting in localStorage / syncing.
 export const snapshot = movie => movie && ({
-  id: movie.id, title: movie.title, year: movie.year, releaseDate: movie.releaseDate, genres: movie.genres,
+  id: movie.id, title: movie.title, year: movie.year, releaseDate: movie.releaseDate, genres: movie.genres, allGenres: movie.allGenres,
   overview: movie.overview, poster: movie.poster, backdrop: movie.backdrop, voteAverage: movie.voteAverage,
   voteCount: movie.voteCount, popularity: movie.popularity, language: movie.language,
   runtime: movie.details?.runtime || movie.runtime || 0,
@@ -56,19 +61,54 @@ export const snapshot = movie => movie && ({
 const today = () => new Date().toISOString().slice(0, 10)
 
 // Discovery "lanes" give a mix of crowd-pleasers, acclaimed films, recent releases and personal picks.
-export function discoveryLanes(prefs) {
-  const base = { include_adult: 'false', 'vote_count.gte': '80', 'primary_release_date.lte': today() }
-  if (prefs.maxRating) Object.assign(base, { certification_country: 'US', 'certification.lte': prefs.maxRating })
+const serviceIds = prefs => (prefs.services || []).map(service => service.id).filter(Boolean)
+
+// TMDB filters shared by every query that feeds Discover / Trending.
+export function filterParams(prefs = {}) {
+  const params = {}
+  // "Only show what I can watch": my subscriptions, or only free-with-ads films if that's all I picked.
+  if (prefs.servicesOnly) {
+    const ids = serviceIds(prefs)
+    if (ids.length) Object.assign(params, { watch_region: prefs.region || 'US', with_watch_providers: ids.join('|') })
+    else if (prefs.includeFree) Object.assign(params, { watch_region: prefs.region || 'US', with_watch_monetization_types: 'free|ads' })
+  }
+  if (prefs.maxRating) {
+    params.certification_country = 'US'
+    if (prefs.ratingMode === 'only') params.certification = prefs.maxRating
+    else params['certification.lte'] = prefs.maxRating
+  }
+  const hidden = (prefs.excludedGenres || []).map(name => GENRE_IDS[name]).filter(Boolean)
+  if (hidden.length) params.without_genres = hidden.join(',')
+  const only = prefs.genreMode === 'only' ? (prefs.genres || []).map(name => GENRE_IDS[name]).filter(Boolean) : []
+  if (only.length) params.with_genres = only.join('|')
+  return params
+}
+
+// learned: { people: [ids], genres: [names] } the model has picked up beyond explicit choices.
+export function discoveryLanes(prefs, learned = {}) {
+  const base = { include_adult: 'false', 'vote_count.gte': '80', 'primary_release_date.lte': today(), ...filterParams(prefs) }
+  const onlyMode = prefs.genreMode === 'only' && (prefs.genres || []).length > 0
   const lanes = [
     { id: 'popular', params: { ...base, sort_by: 'popularity.desc' } },
     { id: 'acclaimed', params: { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': '1500' } },
     { id: 'recent', params: { ...base, sort_by: 'primary_release_date.desc', 'vote_count.gte': '150' } },
   ]
   const genreIds = (prefs.genres || []).map(name => GENRE_IDS[name]).filter(Boolean)
-  if (genreIds.length) lanes.push({ id: 'genres', params: { ...base, sort_by: 'popularity.desc', with_genres: genreIds.join('|') } })
+  if (genreIds.length && !onlyMode) lanes.push({ id: 'genres', params: { ...base, sort_by: 'popularity.desc', with_genres: genreIds.join('|') } })
   const people = (prefs.people || []).filter(person => person.id).map(person => person.id)
   if (people.length) lanes.push({ id: 'people', params: { ...base, sort_by: 'popularity.desc', 'vote_count.gte': '30', with_people: people.join('|') } })
-  if (prefs.countries?.length) lanes.push({ id: 'countries', params: { ...base, sort_by: 'popularity.desc', 'vote_count.gte': '40', with_origin_country: prefs.countries.join('|') } })
+  // Adaptive lanes: what the model learned on its own. The id includes the values so a change starts a fresh lane.
+  const learnedPeople = (learned.people || []).filter(id => !people.includes(id)).slice(0, 5)
+  if (learnedPeople.length) lanes.push({ id: `learned-people:${learnedPeople.join(',')}`, params: { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': '200', with_people: learnedPeople.join('|') } })
+  // My services: a lane of films included in my subscriptions, and one of free-with-ads films.
+  const ids = serviceIds(prefs)
+  if (ids.length && !prefs.servicesOnly) lanes.push({ id: 'my-services', params: { ...base, sort_by: 'popularity.desc', watch_region: prefs.region || 'US', with_watch_providers: ids.join('|') } })
+  if (prefs.includeFree) {
+    const { with_watch_providers: _skip, ...free } = base
+    lanes.push({ id: 'free', params: { ...free, sort_by: 'vote_average.desc', 'vote_count.gte': '300', watch_region: prefs.region || 'US', with_watch_monetization_types: 'free|ads' } })
+  }
+  const learnedGenres = onlyMode ? [] : (learned.genres || []).filter(name => !(prefs.genres || []).includes(name)).map(name => GENRE_IDS[name]).filter(Boolean).slice(0, 3)
+  if (learnedGenres.length) lanes.push({ id: `learned-genres:${learnedGenres.join(',')}`, params: { ...base, sort_by: 'vote_average.desc', 'vote_count.gte': '600', with_genres: learnedGenres.join('|') } })
   return lanes
 }
 
@@ -77,8 +117,33 @@ export async function discoverPage(lane, page) {
   return { movies: (data.results || []).filter(movie => !movie.adult && movie.poster_path).map(mapMovie), totalPages: data.total_pages || 1 }
 }
 
-export async function trending() {
-  const data = await get('/trending/movie/week')
+const RATING_ORDER = ['G', 'PG', 'PG-13', 'R', 'NC-17']
+
+// True when a US certification passes the user's rating filter ('max' = up to it, 'only' = exactly it).
+// Unrated films pass a 'max' filter unless strict; an 'only' filter always requires the exact rating.
+export function ratingAllowed(certification, maxRating, { strict = false, mode = 'max' } = {}) {
+  if (!maxRating) return true
+  if (mode === 'only') return certification === maxRating
+  const rank = RATING_ORDER.indexOf(certification)
+  if (rank < 0) return !strict
+  return rank <= RATING_ORDER.indexOf(maxRating)
+}
+
+export async function usCertification(id) {
+  const data = await get(`/movie/${id}/release_dates`)
+  return usCertificationFrom(data)
+}
+
+export async function trending(prefs = {}) {
+  // TMDB's trending endpoint can't filter by rating, so use a "popular right now" discover query instead.
+  const filters = filterParams(prefs)
+  const data = Object.keys(filters).length
+    ? await get('/discover/movie', {
+      sort_by: 'popularity.desc', include_adult: 'false', 'vote_count.gte': '30',
+      'primary_release_date.gte': new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10),
+      'primary_release_date.lte': today(), ...filters,
+    })
+    : await get('/trending/movie/week')
   return (data.results || []).filter(movie => !movie.adult && movie.poster_path).map(mapMovie)
 }
 
@@ -125,7 +190,9 @@ function mapProviders(movie, data) {
   const fallback = data?.link || `https://www.themoviedb.org/movie/${movie.id}/watch`
   const list = items => (items || []).slice(0, 8).map(item => ({
     id: item.provider_id, name: item.provider_name, logo: imageUrl(item.logo_path, 'w92'), url: providerUrl(item.provider_name, movie.title, fallback),
+    kind: item.kind || 'subscription',
   }))
+  const tag = (items, kind) => (items || []).map(item => ({ ...item, kind }))
   // Drop add-on resellers ("Paramount+ Amazon Channel", "… Roku Premium Channel") when the service itself is listed.
   const dedupe = items => {
     const brand = item => item.provider_name.toLowerCase().replace(/\s+(premium plus|premium|standard with ads|basic with ads|with ads|ad-supported)$/, '')
@@ -133,12 +200,34 @@ function mapProviders(movie, data) {
     const direct = unique.filter(item => !/ channel$/i.test(item.provider_name))
     return direct.length ? direct : unique
   }
-  return { link: fallback, stream: list(dedupe([...(data?.flatrate || []), ...(data?.free || []), ...(data?.ads || [])])), rent: list(dedupe(data?.rent)), buy: list(dedupe(data?.buy)) }
+  // kind: 'subscription' (included in a plan), 'free', or 'ads' (free with ads, e.g. Tubi, YouTube Free).
+  const stream = dedupe([...tag(data?.flatrate, 'subscription'), ...tag(data?.free, 'free'), ...tag(data?.ads, 'ads')])
+  return { link: fallback, stream: list(stream), rent: list(dedupe(data?.rent)), buy: list(dedupe(data?.buy)) }
 }
 
-function usCertification(releaseDates) {
+// A movie can have several US releases with different ratings (theatrical PG-13, a TV cut rated PG,
+// a festival screening marked NR). Use the strictest real rating so filters never let a film through
+// on a softer edition. "NR" (not rated) counts as unknown, not as "below G" like TMDB treats it.
+export function usCertificationFrom(releaseDates) {
   const us = (releaseDates?.results || []).find(item => item.iso_3166_1 === 'US')
-  return us?.release_dates?.map(item => item.certification).find(Boolean) || ''
+  const certs = (us?.release_dates || []).map(item => (item.certification || '').trim()).filter(cert => RATING_ORDER.includes(cert))
+  return certs.sort((a, b) => RATING_ORDER.indexOf(b) - RATING_ORDER.indexOf(a))[0] || ''
+}
+
+// TMDB's own certification filter matches any single release (and counts NR as lowest), so results are
+// re-checked against the real rating. knownCert(movie) can return an already-loaded rating (or undefined).
+/**
+ * @param {any[]} movies
+ * @param {{ maxRating?: string | null, ratingMode?: string }} [prefs]
+ * @param {(movie: any) => (string | undefined)} [knownCert]
+ */
+export async function verifyRatings(movies, prefs = {}, knownCert = () => undefined) {
+  if (!prefs.maxRating) return movies
+  const certs = await Promise.all(movies.map(movie => {
+    const known = knownCert(movie)
+    return known !== undefined ? known : usCertification(movie.id).catch(() => '')
+  }))
+  return movies.filter((_, index) => ratingAllowed(certs[index], prefs.maxRating, { strict: true, mode: prefs.ratingMode }))
 }
 
 export async function movieDetails(movie, region) {
@@ -158,7 +247,7 @@ export async function movieDetails(movie, region) {
       cast: (data.credits?.cast || []).slice(0, 15).map(person => ({ id: person.id, name: person.name, character: person.character || '', photo: person.profile_path || '' })),
       directors: (data.credits?.crew || []).filter(person => person.job === 'Director').map(person => ({ id: person.id, name: person.name })),
       trailer: trailer?.key || '',
-      certification: usCertification(data.release_dates),
+      certification: usCertificationFrom(data.release_dates),
       review: review ? { author: review.author, text: review.content.replace(/\s+/g, ' ').trim(), rating: review.author_details?.rating || null } : null,
       providers: mapProviders(data, data['watch/providers']?.results?.[region]),
     },
@@ -171,3 +260,27 @@ export async function movieById(id) {
 }
 
 export const formatRuntime = minutes => !minutes ? '' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60 ? `${minutes % 60}m` : ''}`.trim()
+
+// Streaming services available in a region, most popular first (for the "My Services" picker).
+export async function watchProviders(region = 'US') {
+  const data = await get('/watch/providers/movie', { watch_region: region })
+  const rank = item => item.display_priorities?.[region] ?? item.display_priority ?? 999
+  const seen = new Set()
+  return (data.results || [])
+    .filter(item => !/ (amazon |apple tv |roku premium )?channel$/i.test(item.provider_name))
+    // Rent/buy stores and JustWatch's own listings aren't subscriptions; free-with-ads services are covered by the "Free movies" switch.
+    .filter(item => !/store$|^amazon video$|^google play|^youtube$|^fandango at home$|^microsoft store|^justwatch|^vudu$/i.test(item.provider_name))
+    .sort((a, b) => rank(a) - rank(b))
+    .filter(item => (seen.has(item.provider_name) ? false : seen.add(item.provider_name)))
+    .slice(0, 36)
+    .map(item => ({ id: item.provider_id, name: item.provider_name, logo: imageUrl(item.logo_path, 'w92') }))
+}
+
+// Extra candidates for Tonight's mood chip (same filters as Discover).
+export async function moodCandidates(prefs, genres, page = 1) {
+  const ids = genres.map(name => GENRE_IDS[name]).filter(Boolean)
+  const params = { include_adult: 'false', 'vote_count.gte': '300', 'primary_release_date.lte': today(), sort_by: 'vote_average.desc', ...filterParams(prefs) }
+  if (ids.length && !params.with_genres) params.with_genres = ids.join('|')
+  const data = await get('/discover/movie', { ...params, page: String(page) })
+  return (data.results || []).filter(movie => !movie.adult && movie.poster_path).map(mapMovie)
+}

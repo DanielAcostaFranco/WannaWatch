@@ -1,23 +1,24 @@
 import './style.css'
-import { CALIBRATION_TARGET, MAX_RATINGS } from './constants.js'
+import { CALIBRATION_TARGET, formatLength, LENGTH_ANY, MAX_RATINGS, MOODS } from './constants.js'
 import { html } from './lib/html.js'
 import { icon } from './lib/icons.js'
 import { emptyModel } from './model.js'
-import { diverseRank, isExcluded, movieKey, pickTonight, tasteScore } from './recommendations.js'
+import { defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, tasteScore, tonightPicks } from './recommendations.js'
 import {
-  applySwipe, clearSeen, clearStorage, defaultState, libraryEntry, loadState, persist,
-  setRating, setSeen, setWatchlist, togglePref,
+  applySwipe, clearSeen, clearStorage, defaultState, dismissTip, genreState, libraryEntry, setGenreState, loadState, persist,
+  resetTips, setRating, setSeen, setWatchlist, togglePref, toggleService,
 } from './store.js'
 import {
   currentUser, fullSync, isSupabaseConfigured, pushChange, pushProfile, signInWithEmail,
   signInWithGoogle, signOut, watchAuth,
 } from './supabase.js'
-import { discoverPage, discoveryLanes, movieById, movieDetails, searchMovies, searchPeople, snapshot, trending } from './tmdb.js'
-import { discoverScreen } from './views/discover.js'
+import { discoverPage, discoveryLanes, moodCandidates, movieById, movieDetails, searchMovies, searchPeople, snapshot, trending, verifyRatings, watchProviders } from './tmdb.js'
+import { discoverScreen, ghostContent } from './views/discover.js'
 import { libraryScreen, searchResults, searchScreen } from './views/lists.js'
 import { onboardingScreen } from './views/onboarding.js'
 import { peopleResults, profileScreen, signInSheet } from './views/profile.js'
 import { movieSheet, sheetFrame } from './views/sheet.js'
+import { lengthPercent, tonightSheet } from './views/tonight.js'
 
 // ---------------------------------------------------------------- state
 
@@ -43,7 +44,7 @@ const ui = {
 
 const known = new Map() // every movie we've seen this session, best (most detailed) version
 const catalogKeys = new Set() // movies eligible for the Discover deck
-const feed = { lanes: discoveryLanes(state.prefs), pages: {}, done: new Set(), loading: false, error: '', queue: [], idleSince: 0 }
+const feed = { lanes: discoveryLanes(state.prefs, learnedFocus(state)), pages: {}, done: new Set(), loading: false, error: '', queue: [], idleSince: 0 }
 const detailRequests = new Map()
 let drag = null
 let mode = null
@@ -74,28 +75,65 @@ function rankQueue() {
 }
 
 function deckState() {
-  let current = state.current && !isExcluded(state.current, state) ? (known.get(movieKey(state.current)) || state.current) : null
-  if (!current) {
-    feed.queue = feed.queue.filter(movie => !isExcluded(movie, state))
+  const prefs = state.prefs
+  const fresh = movie => known.get(movieKey(movie)) || movie
+  let current = state.current && !isExcluded(fresh(state.current), state) ? fresh(state.current) : null
+  let waiting = false
+  if (current && needsRatingCheck(current, prefs)) {
+    // Don't show a card until its real US rating has been checked against the filter.
+    ensureDetails(current).then(renderDeckViews).catch(() => { state.current = null; renderDeckViews() })
+    current = null
+    waiting = true
+  } else if (!current) {
+    feed.queue = feed.queue.filter(movie => !isExcluded(fresh(movie), state))
     if (!feed.queue.length) rankQueue()
-    current = feed.queue.shift() || null
-    state.current = current ? snapshot(current) : null
-    save()
+    const index = feed.queue.findIndex(movie => !needsRatingCheck(fresh(movie), prefs))
+    if (index >= 0) {
+      current = fresh(feed.queue.splice(index, 1)[0])
+      state.current = snapshot(current)
+      save()
+    } else if (feed.queue.length) {
+      waiting = true
+      queueMicrotask(hydrateQueue)
+    }
   }
-  feed.queue = feed.queue.filter(movie => !isExcluded(movie, state) && movie.id !== current?.id)
+  feed.queue = feed.queue.filter(movie => !isExcluded(fresh(movie), state) && movie.id !== current?.id)
   const canFetch = !feed.loading && !feed.error && Date.now() - feed.idleSince > 5000 && feed.lanes.some(lane => !feed.done.has(lane.id))
   if (feed.queue.length < 6 && canFetch) queueMicrotask(fetchMore)
-  const next = feed.queue[0] || null
+  const next = waiting ? null : feed.queue.map(fresh).find(movie => !needsRatingCheck(movie, prefs)) || null
   return {
     current,
     next,
-    status: feed.error ? 'error' : feed.loading || (!current && !feed.lanes.every(lane => feed.done.has(lane.id))) ? 'loading' : 'idle',
+    status: feed.error ? 'error' : waiting || feed.loading || (!current && !feed.lanes.every(lane => feed.done.has(lane.id))) ? 'loading' : 'idle',
     error: feed.error,
   }
 }
 
+// Re-derive lanes from what the model has learned since; existing lanes keep their paging.
+function refreshLanes() {
+  const next = discoveryLanes(state.prefs, learnedFocus(state))
+  const added = next.some(lane => !feed.lanes.some(old => old.id === lane.id))
+  feed.lanes = next
+  if (added) { feed.idleSince = 0; feed.error = '' }
+  return added
+}
+
+// Load cast/crew for the next few cards so ranking can use learned actors and directors.
+let hydratingQueue = false
+async function hydrateQueue() {
+  if (hydratingQueue) return
+  // With a rating filter on, check more cards at once: some will turn out to be rated too high.
+  const pending = feed.queue.slice(0, state.prefs.maxRating ? 10 : 6).filter(movie => known.get(movieKey(movie))?.details?.region !== state.prefs.region)
+  if (!pending.length) return
+  hydratingQueue = true
+  await Promise.all(pending.map(movie => ensureDetails(movie).catch(() => null)))
+  hydratingQueue = false
+  rankQueue()
+  renderDeckViews()
+}
+
 function resetFeed({ clearCatalog = false } = {}) {
-  feed.lanes = discoveryLanes(state.prefs)
+  feed.lanes = discoveryLanes(state.prefs, learnedFocus(state))
   feed.pages = {}
   feed.done = new Set()
   feed.error = ''
@@ -144,6 +182,7 @@ async function fetchMore(attempt = 0) {
   if (!feed.error && feed.queue.length < 6 && attempt < 4 && feed.lanes.some(lane => !feed.done.has(lane.id))) return fetchMore(attempt + 1)
   feed.idleSince = added ? 0 : Date.now()
   if (added || feed.error || !state.current) renderDeckViews()
+  hydrateQueue()
 }
 
 function ensureDetails(movie) {
@@ -251,8 +290,22 @@ function afterDeckRender(deck) {
   const key = deck.current ? movieKey(deck.current) : null
   if (key && key !== ui.lastTopKey) appRoot.querySelector('.card.top')?.classList.add('enter')
   ui.lastTopKey = key
+  positionTipArrow()
   hydrateDeck(deck)
 }
+
+// Point the Discover popover's arrow at its header button.
+function positionTipArrow() {
+  const tip = appRoot.querySelector('.tip-popover[data-anchor]')
+  if (!tip) return
+  const anchor = appRoot.querySelector(`.discover-header [data-action="${tip.dataset.anchor}"]`)
+  if (!anchor) return
+  const a = anchor.getBoundingClientRect()
+  const t = tip.getBoundingClientRect()
+  const x = Math.max(22, Math.min(t.width - 22, a.left + a.width / 2 - t.left))
+  tip.style.setProperty('--arrow-x', `${x}px`)
+}
+window.addEventListener('resize', positionTipArrow)
 
 function rerenderAll() {
   render()
@@ -265,9 +318,9 @@ function renderSheet() {
   if (!ui.sheet) return
   const scroller = sheetRoot.querySelector('[data-sheet-scroll]')
   const scrollTop = scroller?.scrollTop || 0
-  const content = ui.sheet.kind === 'signin' ? signInSheet(ctx()) : movieSheet(ctx())
+  const content = ui.sheet.kind === 'signin' ? signInSheet(ctx()) : ui.sheet.kind === 'tonight' ? tonightSheet(ctx()) : movieSheet(ctx())
   const wasOpen = sheetRoot.classList.contains('open')
-  sheetRoot.innerHTML = String(sheetFrame(content, { label: ui.sheet.kind === 'signin' ? 'Sign in' : ui.sheet.movie.title, closeLabel: ui.sheet.kind === 'signin' ? 'Cancel' : 'Done' }))
+  sheetRoot.innerHTML = String(sheetFrame(content, { label: ui.sheet.kind === 'signin' ? 'Sign in' : ui.sheet.kind === 'tonight' ? 'Tonight' : ui.sheet.movie.title, closeLabel: ui.sheet.kind === 'signin' ? 'Cancel' : ui.sheet.backTo ? 'Back' : 'Done' }))
   const nextScroller = sheetRoot.querySelector('[data-sheet-scroll]')
   if (nextScroller) nextScroller.scrollTop = scrollTop
   if (!wasOpen) {
@@ -339,19 +392,49 @@ function performSwipe(action) {
   if (!movie) return
   remember_undo(action === 'pass' ? 'pass' : swipeToast[action].toLowerCase(), movie)
   const change = applySwipe(state, movie, action)
+  if (state.onboarded) state.tips.swipes++
   state.current = null
   if (!state.onboarded) {
     state.calibrated++
     if (state.calibrated >= CALIBRATION_TARGET) finishOnboarding()
   }
   commit(change)
+  // Every few swipes, let what the model learned open new discovery lanes.
+  if (state.decided.length % 8 === 0 && refreshLanes()) fetchMore()
+  hydrateQueue()
   if (state.onboarded && swipeToast[action]) toast(swipeToast[action], { undo: true, glyph: action === 'want' ? 'bookmarkFill' : action === 'seen-like' ? 'heartFill' : 'check' })
   renderDeckViews()
+}
+
+function showGhost(deck, action, strength) {
+  const ghost = deck?.querySelector('[data-ghost]')
+  if (!ghost) return
+  if (!action) { ghost.classList.remove('visible'); ghost.dataset.gesture = ''; return }
+  if (ghost.dataset.gesture !== action) { ghost.innerHTML = String(ghostContent(action)); ghost.dataset.gesture = action }
+  ghost.style.setProperty('--strength', String(strength))
+  ghost.classList.add('visible')
+}
+
+// Big stamp that lands in the middle of the deck when a swipe is committed.
+function stampFeedback(deck, action) {
+  if (!deck) return
+  const rect = deck.getBoundingClientRect()
+  const stamp = document.createElement('div')
+  stamp.className = `swipe-feedback ${action}`
+  stamp.setAttribute('aria-hidden', 'true')
+  stamp.style.left = `${rect.left + rect.width / 2}px`
+  stamp.style.top = `${rect.top + rect.height * 0.42}px`
+  stamp.innerHTML = String(ghostContent(action))
+  document.body.appendChild(stamp)
+  setTimeout(() => stamp.remove(), 700)
 }
 
 function flyOut(action, card = appRoot.querySelector('.card.top')) {
   if (!card || card.dataset.leaving) return
   card.dataset.leaving = 'true'
+  const deck = card.parentElement
+  showGhost(deck, null)
+  stampFeedback(deck, action)
   const exits = { want: [1, 0], pass: [-1, 0], 'seen-like': [0, -1], 'seen-dislike': [0, 1] }
   const [dx, dy] = exits[action]
   const current = new DOMMatrix(getComputedStyle(card).transform)
@@ -385,6 +468,17 @@ function changeLibrary(label, mutate) {
   return change
 }
 
+function setMaxRating(value, force = false) {
+  if (!force && value === state.prefs.maxRating) return
+  state.prefs.maxRating = value
+  prefsChanged({ clearCatalog: true })
+  // Trending and search were fetched under the old limit.
+  ui.trending = { items: null, error: '' }
+  if (ui.search.query.trim()) scheduleSearch(ui.search.query)
+  fetchMore()
+  render()
+}
+
 function prefsChanged({ clearCatalog = false } = {}) {
   save()
   resetFeed({ clearCatalog })
@@ -396,11 +490,16 @@ function prefsChanged({ clearCatalog = false } = {}) {
 
 async function loadTrending() {
   try {
-    ui.trending.items = (await trending()).map(remember)
+    ui.trending.items = await filterByRating((await trending(state.prefs)).map(remember))
   } catch (error) {
     ui.trending.error = error.status === 503 ? 'The movie catalog isn’t configured yet.' : error.message
   }
   if (ui.tab === 'search') renderTab('search')
+}
+
+// Search results carry no rating, so look each one up when a rating limit is on.
+function filterByRating(movies) {
+  return verifyRatings(movies, state.prefs, movie => known.get(movieKey(movie))?.details?.certification)
 }
 
 let searchTimer = null
@@ -416,7 +515,9 @@ function scheduleSearch(query) {
   ui.search.loading = true
   searchTimer = setTimeout(async () => {
     try {
-      const results = (await searchMovies(query.trim())).slice(0, 25).map(remember)
+      let results = (await searchMovies(query.trim())).slice(0, 25).map(remember)
+      if (token !== ui.search.token) return
+      results = await filterByRating(results)
       if (token !== ui.search.token) return
       Object.assign(ui.search, { results, loading: false, error: '' })
     } catch (error) {
@@ -451,32 +552,52 @@ function schedulePeopleSearch(query) {
   }, 300)
 }
 
-async function findTonight() {
-  if (ui.tonightLoading) return
-  ui.tonightLoading = true
-  rerenderAll()
+// ---- Tonight: three picks with optional mood / time / company chips.
+function openTonight() {
+  ui.sheet = { kind: 'tonight', options: defaultTonightOptions(new Date(), state.tonightOptions), picks: [], loading: true, error: '' }
+  renderSheet()
+  computeTonight()
+}
+
+let tonightToken = 0
+async function computeTonight() {
+  const sheet = ui.sheet
+  if (sheet?.kind !== 'tonight') return
+  const token = ++tonightToken
+  const stale = () => token !== tonightToken
+  sheet.loading = true
+  sheet.error = ''
+  renderSheet()
   try {
     if (catalogKeys.size < 30) await fetchMore()
-    const excludeIds = new Set([state.current?.id, ui.sheet?.movie?.id])
-    const candidates = [...catalogKeys].map(key => known.get(key))
-      .filter(movie => movie && !excludeIds.has(movie.id) && !isExcluded(movie, state) && !state.tonightHistory.includes(movieKey(movie)))
-    const shortlist = diverseRank(candidates, movie => tasteScore(movie, state), [], 6)
-    const detailed = await Promise.all(shortlist.map(movie => ensureDetails(movie).catch(() => movie)))
-    const pick = pickTonight(detailed, state)
-    if (!pick) {
-      toast('No new picks right now. Swipe a few more first.', { glyph: 'info' })
-    } else {
-      state.tonightHistory.push(movieKey(pick))
-      save()
-      ui.tonightLoading = false
-      openMovie(pick, { tonight: true })
-    }
+    const options = sheet.options
+    let pool = [...catalogKeys].map(key => known.get(key)).filter(Boolean)
+    if (options.mood) pool = pool.concat((await moodCandidates(state.prefs, MOODS[options.mood].genres)).map(remember))
+    const unique = [...new Map(pool.map(movie => [movie.id, known.get(movieKey(movie)) || movie])).values()]
+      .filter(movie => movie.id !== state.current?.id && !isExcluded(movie, state) && !state.tonightHistory.includes(movieKey(movie)))
+    // Load details (runtime, rating, where to stream) for the most promising ones, then pick.
+    const shortlist = unique.map(movie => ({ movie, score: tasteScore(movie, state) + moodFit(movie, options.mood) * 12 }))
+      .sort((a, b) => b.score - a.score).slice(0, 14).map(item => item.movie)
+    const detailed = await Promise.all(shortlist.map(movie => ensureDetails(movie).catch(() => null)))
+    if (stale()) return
+    sheet.picks = tonightPicks(detailed.filter(Boolean), state, options)
   } catch (error) {
-    toast(error.message || 'Couldn’t pick a movie.', { glyph: 'info' })
-  } finally {
-    ui.tonightLoading = false
-    rerenderAll()
+    if (stale()) return
+    sheet.error = error.message || 'Couldn’t pick movies.'
   }
+  sheet.loading = false
+  if (ui.sheet === sheet) renderSheet()
+}
+
+let providersRequest = null
+function loadProviders() {
+  const region = state.prefs.region
+  if (ui.providers?.region === region && !ui.providers.error) return
+  if (providersRequest) return
+  providersRequest = watchProviders(region)
+    .then(items => { ui.providers = { region, items } })
+    .catch(error => { ui.providers = { region, items: [], error: error.message } })
+    .finally(() => { providersRequest = null; if (ui.tab === 'profile') renderTab('profile') })
 }
 
 // Upgrades data migrated from the first prototype (titles only → full TMDB records).
@@ -519,14 +640,67 @@ const actions = {
     renderTabs()
     renderTab(tab)
   },
-  swipe(el) { flyOut(el.dataset.swipe) },
   undo() { undo() },
   'open-current'() { if (state.current) openMovie(state.current) },
-  'open-movie'(el) { const movie = findMovie(Number(el.dataset.id)); if (movie) openMovie(movie) },
-  'close-sheet'() { closeSheet() },
+  'open-movie'(el) {
+    const movie = findMovie(Number(el.dataset.id))
+    if (!movie) return
+    // From Tonight's picks, "Back" returns to the picks instead of closing everything.
+    openMovie(movie, ui.sheet?.kind === 'tonight' ? { backTo: ui.sheet } : {})
+  },
+  'close-sheet'() {
+    if (ui.sheet?.backTo) { ui.sheet = ui.sheet.backTo; renderSheet(); return }
+    closeSheet()
+  },
   trailer() { if (ui.sheet) { ui.sheet.trailer = true; renderSheet() } },
-  tonight() { findTonight() },
-  'tonight-another'() { findTonight() },
+  tonight() { openTonight() },
+  'tonight-another'() { openTonight() },
+  'tonight-option'(el) {
+    const sheet = ui.sheet
+    if (sheet?.kind !== 'tonight') return
+    const { group, value } = el.dataset
+    const current = sheet.options[group]
+    sheet.options = { ...sheet.options, [group]: current === value ? (group === 'time' ? 'any' : null) : value }
+    state.tonightOptions = { mood: sheet.options.mood, company: sheet.options.company }
+    save()
+    computeTonight()
+  },
+  'tonight-more'() {
+    const sheet = ui.sheet
+    if (sheet?.kind !== 'tonight') return
+    for (const pick of sheet.picks) if (!state.tonightHistory.includes(movieKey(pick.movie))) state.tonightHistory.push(movieKey(pick.movie))
+    save()
+    computeTonight()
+  },
+  'tonight-services'() {
+    closeSheet()
+    ui.tab = 'profile'
+    ui.profilePage = 'services'
+    loadProviders()
+    render()
+  },
+  'pref-service'(el) {
+    const provider = ui.providers?.items?.find(item => item.id === Number(el.dataset.id))
+    if (!provider) return
+    toggleService(state, provider)
+    prefsChanged({ clearCatalog: state.prefs.servicesOnly })
+    if (state.prefs.servicesOnly) fetchMore()
+    render()
+  },
+  'dismiss-tip'(el) {
+    dismissTip(state, el.dataset.tip)
+    save()
+    const card = el.closest('[data-tip-card]')
+    if (!card) return
+    card.classList.add('tip-leaving')
+    setTimeout(() => card.remove(), 220)
+  },
+  'reset-tips'() {
+    resetTips(state)
+    save()
+    render()
+    toast('Tips will show again', { glyph: 'info' })
+  },
   'dismiss-tutorial'() { state.tutorialSeen = true; save(); appRoot.querySelector('.tutorial')?.remove() },
   'retry-catalog'() {
     feed.error = ''
@@ -553,10 +727,37 @@ const actions = {
     appRoot.querySelector('.search-clear')?.setAttribute('hidden', '')
     scheduleSearch('')
   },
-  'profile-page'(el) { ui.profilePage = el.dataset.page; const screen = appRoot.querySelector('[data-screen="profile"]'); renderTab('profile'); if (screen) screen.scrollTop = 0; screen?.firstElementChild?.nextElementSibling?.classList.add('push-in') },
+  'profile-page'(el) { ui.profilePage = el.dataset.page; if (el.dataset.page === 'services') loadProviders(); const screen = appRoot.querySelector('[data-screen="profile"]'); renderTab('profile'); if (screen) screen.scrollTop = 0; screen?.firstElementChild?.nextElementSibling?.classList.add('push-in') },
   'profile-back'() { ui.profilePage = null; Object.assign(ui.people, { query: '', results: null }); renderTab('profile') },
-  'pref-genre'(el) { if (!togglePref(state, 'genres', el.dataset.value)) toast('You can pick up to 6 genres', { glyph: 'info' }); prefsChanged(); render() },
-  'pref-country'(el) { if (!togglePref(state, 'countries', el.dataset.value)) toast('You can pick up to 5 countries', { glyph: 'info' }); prefsChanged(); render() },
+  'pref-genre'(el) {
+    const genre = el.dataset.value
+    const next = genreState(state, genre) === 'favorite' ? null : 'favorite'
+    if (!setGenreState(state, genre, next)) toast('You can pick up to 6 favorite genres', { glyph: 'info' })
+    prefsChanged({ clearCatalog: state.prefs.genreMode === 'only' })
+    if (state.prefs.genreMode === 'only') fetchMore()
+    render()
+  },
+  'pref-genre-hidden'(el) {
+    const genre = el.dataset.value
+    const next = genreState(state, genre) === 'hidden' ? null : 'hidden'
+    if (!setGenreState(state, genre, next)) toast('You can hide up to 12 genres', { glyph: 'info' })
+    prefsChanged({ clearCatalog: true })
+    fetchMore()
+    render()
+  },
+  'pref-genre-mode'(el) {
+    if (state.prefs.genreMode === el.dataset.value) return
+    state.prefs.genreMode = el.dataset.value
+    prefsChanged({ clearCatalog: true })
+    fetchMore()
+    render()
+  },
+  'pref-rating-mode'(el) {
+    if (state.prefs.ratingMode === el.dataset.value) return
+    state.prefs.ratingMode = el.dataset.value
+    if (state.prefs.maxRating) setMaxRating(state.prefs.maxRating, true)
+    else { save(); render() }
+  },
   'pref-person'(el) {
     const person = ui.people.results?.find(item => item.id === Number(el.dataset.id))
     if (!person) return
@@ -574,10 +775,7 @@ const actions = {
   'pref-rating'(el) {
     const value = el.dataset.value || null
     if (!MAX_RATINGS.some(item => item.value === value) || value === state.prefs.maxRating) return
-    state.prefs.maxRating = value
-    prefsChanged({ clearCatalog: true })
-    fetchMore()
-    render()
+    setMaxRating(value)
   },
   'onboard-next'(el) {
     state.onboardingStep = el.dataset.step
@@ -641,7 +839,34 @@ document.addEventListener('input', event => {
     scheduleSearch(event.target.value)
   } else if (event.target.matches('[data-people-search]')) {
     schedulePeopleSearch(event.target.value)
+  } else if (event.target.matches('[data-tonight-length]')) {
+    // Live label while dragging; picks refresh when the slider is released.
+    const label = sheetRoot.querySelector('[data-length-label]')
+    if (label) label.textContent = formatLength(Number(event.target.value))
+    event.target.style.setProperty('--fill-pct', `${lengthPercent(Number(event.target.value))}%`)
   }
+})
+
+document.addEventListener('change', event => {
+  if (event.target.matches('[data-tonight-length]') && ui.sheet?.kind === 'tonight') {
+    const value = Number(event.target.value)
+    ui.sheet.options = { ...ui.sheet.options, maxMinutes: value >= LENGTH_ANY ? null : value }
+    computeTonight()
+    return
+  }
+  const toggle = event.target.dataset?.switch
+  if (toggle === 'include-free' || toggle === 'services-only') {
+    state.prefs[toggle === 'include-free' ? 'includeFree' : 'servicesOnly'] = event.target.checked
+    prefsChanged({ clearCatalog: true })
+    fetchMore()
+    render()
+    return
+  }
+  if (!event.target.matches('[data-hide-r]')) return
+  const on = event.target.checked
+  if (on) state.prefs.ratingMode = 'max'
+  setMaxRating(on ? (['G', 'PG'].includes(state.prefs.maxRating) ? state.prefs.maxRating : 'PG-13') : null)
+  toast(on ? 'R-rated movies hidden' : 'R-rated movies shown', { glyph: 'shield' })
 })
 
 document.addEventListener('submit', async event => {
@@ -701,6 +926,7 @@ document.addEventListener('pointermove', event => {
   card.dataset.gesture = gesture || ''
   card.style.setProperty('--strength', String(strength))
   card.parentElement?.style.setProperty('--progress', String(strength))
+  showGhost(card.parentElement, gesture, strength)
 })
 
 function endDrag(event, cancelled = false) {
@@ -714,6 +940,7 @@ function endDrag(event, cancelled = false) {
   const velocity = distance / Math.max(1, performance.now() - t)
   const gesture = !cancelled && (distance > 110 || (distance > 45 && velocity > 0.6)) ? gestureFor(dx, dy) : null
   if (gesture) { flyOut(gesture, card); return }
+  showGhost(card.parentElement, null)
   card.style.transition = 'transform .35s cubic-bezier(.2,1.3,.4,1)'
   card.style.transform = ''
   card.dataset.gesture = ''

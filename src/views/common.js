@@ -64,11 +64,38 @@ export function reasonFor(movie, state) {
   const people = new Map((state.prefs.people || []).map(person => [person.id, person.name]))
   const person = details && [...(details.directors || []), ...(details.cast || []).slice(0, 10)].find(item => people.has(item.id))
   if (person) return `With ${person.name}`
+  // People the model learned you like from your swipes and ratings (not ones you picked).
+  const weights = state.model?.weights || {}
+  const learnedPerson = details && [...(details.directors || []), ...(details.cast || []).slice(0, 5)]
+    .map(item => ({ ...item, weight: weights[`person:${item.id}`] || 0 }))
+    .filter(item => item.weight >= 0.45)
+    .sort((a, b) => b.weight - a.weight)[0]
+  if (learnedPerson) return `You like ${learnedPerson.name}’s movies`
   const chosen = (movie.genres || []).find(genre => state.prefs.genres.includes(genre))
   if (chosen) return `Because you like ${chosen}`
   const learned = (movie.genres || []).find(genre => (state.genreWeights[genre] || 0) >= 3)
   if (learned) return `More ${learned} for you`
+  const decade = Number(movie.year) > 1900 ? `${Math.floor(Number(movie.year) / 10) * 10}s` : ''
+  if (decade && (weights[`era:${decade}`] || 0) >= 0.45) return `You enjoy ${decade} movies`
   if (movie.voteAverage >= 8 && movie.voteCount >= 1000) return 'Critically acclaimed'
   if (movie.popularity >= 150) return 'Trending now'
   return ''
 }
+
+const tipClose = id => html`<button class="tip-close" data-action="dismiss-tip" data-tip="${id}" aria-label="Dismiss tip">${icon('xmark')}</button>`
+
+// Inline tip (TipKit inline style). Render only when tipVisible(state, tip.id).
+export const tipCard = tip => html`
+  <aside class="tip tip-inline" data-tip-card="${tip.id}" role="note">
+    <span class="tip-icon">${icon(tip.glyph)}</span>
+    <div class="tip-text"><strong>${tip.title}</strong><p>${tip.body}</p></div>
+    ${tipClose(tip.id)}
+  </aside>`
+
+// Floating tip with an optional upward arrow pointing at a header button (data-anchor).
+export const tipPopover = tip => html`
+  <aside class="tip tip-popover ${tip.anchor ? 'has-arrow' : ''}" data-tip-card="${tip.id}" ${tip.anchor ? html`data-anchor="${tip.anchor}"` : ''} role="note">
+    <span class="tip-icon">${icon(tip.glyph)}</span>
+    <div class="tip-text"><strong>${tip.title}</strong><p>${tip.body}</p></div>
+    ${tipClose(tip.id)}
+  </aside>`

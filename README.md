@@ -17,11 +17,11 @@ npm run build   # production build in dist/
 
 ## How it works
 
-- **Discover**: a card deck built from several TMDB "lanes" (popular, acclaimed, recent, your genres, your favourite people, your countries). Swipe right to add to the watchlist, left to pass, up if you've seen it and loved it, down if you've seen it and didn't. The buttons and arrow keys do the same, and ⌘Z / the undo button reverses the last action.
+- **Discover**: a card deck built from several TMDB "lanes" (popular, acclaimed, recent, your genres, your favourite people). Swipe right to add to the watchlist, left to pass, up if you've seen it and loved it, down if you've seen it and didn't. Arrow keys do the same on a computer, and ⌘Z / the undo button reverses the last action.
 - **Tonight**: picks one film that fits your taste and is streamable in your region.
 - **Movie sheet**: tap a card or any list row for the trailer, where to stream, rent, or buy, cast, a review, and your own rating.
 - **Watchlist**: "To Watch" and "Watched" lists that keep full movie data on the device.
-- **Profile**: genres, actors and directors, countries, streaming region, and a maximum US rating. These shape which films the deck fetches.
+- **Profile**: genres, actors and directors, streaming region, and a Hide R-Rated Movies switch (plus a finer maximum US rating). These shape which films the deck fetches.
 
 Personalisation combines your explicit preferences, learned genre weights, and a small online logistic-regression model (`src/model.js`) trained on every swipe and rating. Everything is stored in `localStorage` (`wannawatch-v2`). Data from the earlier prototype (`wannawatch-state`) is migrated automatically on first load.
 
@@ -51,4 +51,4 @@ Apply the migrations in `supabase/migrations/` in order. **`002_sync_fixes.sql` 
 
 ## Mobile (Expo)
 
-`mobile/` contains an early Expo prototype that still uses demo data. The web app is the current product.
+`mobile/` is the native iPhone app. It shares this repo's `src/` logic and uses the same `/api/tmdb` proxy. See [mobile/README.md](mobile/README.md) to run it in Expo Go. In short: `npx expo start` in `mobile/` (add `--tunnel` if your Wi‑Fi isolates devices).

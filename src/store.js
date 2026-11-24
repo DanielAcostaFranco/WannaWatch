@@ -1,5 +1,5 @@
-import { COUNTRIES, LIMITS } from './constants.js'
-import { emptyModel, labelFor, train } from './model.js'
+import { DISCOVER_TIPS, LIMITS } from './constants.js'
+import { emptyModel, ratingSignal, signalFor, train } from './model.js'
 import { actionWeight, learnGenres, movieKey, ratingDelta } from './recommendations.js'
 import { snapshot } from './tmdb.js'
 
@@ -12,7 +12,9 @@ export function defaultState() {
     onboarded: false,
     onboardingStep: 'welcome',
     calibrated: 0,
-    prefs: { genres: [], countries: [], people: [], region: 'US', maxRating: null },
+    // genreMode: 'prefer' mixes in more favorites, 'only' shows nothing else. ratingMode: 'max' = up to maxRating, 'only' = exactly it.
+    prefs: { genres: [], genreMode: 'prefer', excludedGenres: [], people: [], region: 'US', maxRating: null, ratingMode: 'max', services: [], includeFree: false, servicesOnly: false },
+    tonightOptions: {},
     library: {},
     decided: [],
     genreWeights: {},
@@ -22,17 +24,25 @@ export function defaultState() {
     recentGenres: [],
     seed: Math.random(),
     tutorialSeen: false,
+    tips: { seen: [], swipes: 0 },
     legacySavedTitles: [],
   }
 }
 
+// Synchronous key-value backend. Browser localStorage by default; the Expo app swaps in expo-sqlite's kv-store.
+let backend = {
+  getItem: key => globalThis.localStorage?.getItem(key) ?? null,
+  setItem: (key, value) => globalThis.localStorage?.setItem(key, value),
+  removeItem: key => globalThis.localStorage?.removeItem(key),
+}
+export function setStorage(adapter) { backend = adapter }
+
 const storage = {
-  get(key) { try { return globalThis.localStorage?.getItem(key) ?? null } catch { return null } },
-  set(key, value) { try { globalThis.localStorage?.setItem(key, value); return true } catch { return false } },
-  remove(key) { try { globalThis.localStorage?.removeItem(key) } catch {} },
+  get(key) { try { return backend.getItem(key) ?? null } catch { return null } },
+  set(key, value) { try { backend.setItem(key, value); return true } catch { return false } },
+  remove(key) { try { backend.removeItem(key) } catch {} },
 }
 
-const countryCodeByName = Object.fromEntries(Object.entries(COUNTRIES).map(([code, name]) => [name, code]))
 const renameGenre = name => (name === 'Sci-fi' ? 'Sci-Fi' : name)
 
 // Converts the v1 prototype's saved state so existing users keep their taste profile.
@@ -40,7 +50,6 @@ export function migrateLegacy(old) {
   const state = defaultState()
   const prefs = old.preferences || {}
   state.prefs.genres = (prefs.genres || []).map(renameGenre).slice(0, LIMITS.genres)
-  state.prefs.countries = (prefs.countries || []).map(name => countryCodeByName[name]).filter(Boolean).slice(0, LIMITS.countries)
   state.prefs.people = [
     ...(prefs.actors || []).map(name => ({ id: null, name, role: 'Actor' })),
     ...(prefs.directors || []).map(name => ({ id: null, name, role: 'Director' })),
@@ -66,8 +75,25 @@ export function migrateLegacy(old) {
 export function normalize(raw) {
   const base = defaultState()
   const state = { ...base, ...raw, prefs: { ...base.prefs, ...(raw.prefs || {}) } }
-  if (!state.model || state.model.version !== base.model.version) state.model = emptyModel()
+  delete state.prefs.countries // removed setting
+  if (!Array.isArray(state.prefs.excludedGenres)) state.prefs.excludedGenres = []
+  if (!['prefer', 'only'].includes(state.prefs.genreMode)) state.prefs.genreMode = 'prefer'
+  if (!['max', 'only'].includes(state.prefs.ratingMode)) state.prefs.ratingMode = 'max'
+  if (!Array.isArray(state.prefs.services)) state.prefs.services = []
+  state.prefs.includeFree = Boolean(state.prefs.includeFree)
+  state.prefs.servicesOnly = Boolean(state.prefs.servicesOnly)
+  if (!state.tonightOptions || typeof state.tonightOptions !== 'object') state.tonightOptions = {}
+  if (!state.model || state.model.version !== base.model.version) {
+    // New model format: rebuild it from everything the user has already rated or reacted to.
+    state.model = emptyModel()
+    retrainFromLibrary(state)
+  }
   for (const key of ['decided', 'tonightHistory', 'recentGenres', 'legacySavedTitles']) if (!Array.isArray(state[key])) state[key] = []
+  const tips = state.tips && typeof state.tips === 'object' ? state.tips : {}
+  state.tips = {
+    seen: Array.isArray(tips.seen) ? tips.seen.filter(id => typeof id === 'string') : [],
+    swipes: Number.isFinite(tips.swipes) && tips.swipes > 0 ? Math.floor(tips.swipes) : 0,
+  }
   for (const key of ['library', 'genreWeights']) if (!state[key] || typeof state[key] !== 'object') state[key] = {}
   return state
 }
@@ -128,7 +154,8 @@ function setReaction(state, movie, reaction) {
   const previous = entry.reaction
   if (previous === reaction) return entry
   learnGenres(state, movie, actionWeight(reaction) - actionWeight(previous))
-  train(state.model, movie, labelFor(reaction))
+  const signal = signalFor(reaction)
+  if (signal) train(state.model, movie, signal.label, signal.weight)
   entry.reaction = reaction
   entry.updatedAt = Date.now()
   return entry
@@ -139,7 +166,8 @@ export function applySwipe(state, movie, action) {
   markDecided(state, movie)
   if (action === 'pass') {
     learnGenres(state, movie, actionWeight('pass'))
-    train(state.model, movie, labelFor('pass'))
+    const signal = signalFor('pass')
+    train(state.model, movie, signal.label, signal.weight)
     pruneEntry(state, movie)
     return { type: 'pass', movie }
   }
@@ -177,7 +205,8 @@ export function setRating(state, movie, rating) {
   const previous = entry.rating
   if (previous === rating) return null
   learnGenres(state, movie, ratingDelta(previous, rating))
-  if (rating >= 4 || rating <= 2) train(state.model, movie, rating >= 4 ? 1 : 0)
+  const signal = ratingSignal(rating)
+  train(state.model, movie, signal.label, signal.weight)
   entry.rating = rating
   entry.status = 'seen'
   entry.updatedAt = Date.now()
@@ -207,3 +236,59 @@ export function togglePref(state, type, value, matches = (a, b) => a === b) {
 export const watchlistEntries = state => Object.values(state.library).filter(entry => entry.status === 'watchlist').sort((a, b) => b.updatedAt - a.updatedAt)
 export const seenEntries = state => Object.values(state.library).filter(entry => entry.status === 'seen').sort((a, b) => b.updatedAt - a.updatedAt)
 export const libraryEntry = (state, movie) => (movie ? state.library[movieKey(movie)] || null : null)
+
+// ---- Tips ----
+
+export const tipVisible = (state, id) => state.onboarded && !state.tips.seen.includes(id)
+
+// The Discover popover to show now, or null. Only one at a time, in order.
+export function nextDiscoverTip(state) {
+  if (!state.onboarded || !state.tutorialSeen) return null
+  const next = DISCOVER_TIPS.find(tip => !state.tips.seen.includes(tip.id))
+  return next && state.tips.swipes >= next.after ? next : null
+}
+
+export function dismissTip(state, id) {
+  if (!state.tips.seen.includes(id)) state.tips.seen.push(id)
+  state.tips.swipes = 0
+}
+
+export function resetTips(state) {
+  state.tips = { seen: [], swipes: 0 }
+}
+
+// ---- Learning + filters ----
+
+// Replays saved reactions and ratings into a fresh model (used when the model format changes).
+export function retrainFromLibrary(state) {
+  const entries = Object.values(state.library || {}).filter(entry => entry.movie?.title).sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))
+  for (const entry of entries) {
+    const reaction = signalFor(entry.reaction)
+    if (reaction) train(state.model, entry.movie, reaction.label, reaction.weight)
+    if (entry.rating) { const rated = ratingSignal(entry.rating); train(state.model, entry.movie, rated.label, rated.weight) }
+  }
+  return state.model
+}
+
+// A genre is a favorite, hidden, or neither — never both.
+export function setGenreState(state, genre, next) {
+  const prefs = state.prefs
+  const inFavorites = prefs.genres.includes(genre)
+  const inHidden = prefs.excludedGenres.includes(genre)
+  if (next === 'favorite' && !inFavorites && prefs.genres.length >= LIMITS.genres) return false
+  if (next === 'hidden' && !inHidden && prefs.excludedGenres.length >= LIMITS.excludedGenres) return false
+  prefs.genres = prefs.genres.filter(item => item !== genre)
+  prefs.excludedGenres = prefs.excludedGenres.filter(item => item !== genre)
+  if (next === 'favorite') prefs.genres.push(genre)
+  if (next === 'hidden') prefs.excludedGenres.push(genre)
+  return true
+}
+
+export const genreState = (state, genre) => state.prefs.genres.includes(genre) ? 'favorite' : state.prefs.excludedGenres.includes(genre) ? 'hidden' : null
+
+export function toggleService(state, service) {
+  const list = state.prefs.services
+  const index = list.findIndex(item => item.id === service.id)
+  if (index >= 0) list.splice(index, 1)
+  else list.push({ id: service.id, name: service.name, logo: service.logo || '' })
+}
