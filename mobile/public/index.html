@@ -10,8 +10,8 @@
     <!-- Installed from Safari's "Add to Home Screen": opens full screen with the app's icon and name. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <!-- "default": the status bar sits above the app (in the theme color), so content never runs under the clock. -->
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <!-- Full screen like the native app: the page runs under the status bar and #root pads itself by the safe area. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="WannaWatch" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
@@ -37,8 +37,12 @@
       /* These styles make the root element full-height */
       #root {
         display: flex;
-        height: 100%;
-        flex: 1;
+        /* Pinned to the screen's edges: on an installed iPhone web app, height: 100% can stop short of the bottom. */
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
         /* Keep clear of the notch, the clock and rounded corners when installed on the home screen.
            The bottom (home indicator) is handled by the tab bar and each screen, so backgrounds reach the edge. */
         box-sizing: border-box;
