@@ -10,7 +10,8 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { shortServiceName, whereToWatchFor, type Action, type Movie } from '@/lib/engine';
-import { GESTURE, Icon, metaLine, posterUri } from '@/lib/ui';
+import { GESTURE, genreList, Icon, metaLine, posterUri } from '@/lib/ui';
+import { t } from '@/lib/i18n';
 
 const COMMIT_DISTANCE = 110;
 
@@ -26,7 +27,7 @@ const haptic = (style: Haptics.ImpactFeedbackStyle) => { if (Platform.OS !== 'we
 function CardFace({ movie, reason }: { movie: Movie; reason?: string }) {
   const providers = movie.details?.providers?.stream || [];
   const where = whereToWatchFor(movie);
-  const service = where.mine ? `On ${shortServiceName(where.mine.name)}` : where.free ? `Free on ${shortServiceName(where.free.name)}` : '';
+  const service = where.mine ? t('On {service}', { service: shortServiceName(where.mine.name) }) : where.free ? t('Free on {service}', { service: shortServiceName(where.free.name) }) : '';
   return (
     <View style={StyleSheet.absoluteFill}>
       <Image source={{ uri: posterUri(movie, 'w780') }} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} />
@@ -38,11 +39,11 @@ function CardFace({ movie, reason }: { movie: Movie; reason?: string }) {
       </View>
       <View style={styles.info}>
         <Text style={styles.title} numberOfLines={2}>{movie.title}</Text>
-        <Text style={styles.meta} numberOfLines={1}>{[metaLine(movie), (movie.genres || []).join(', ')].filter(Boolean).join(' · ')}</Text>
+        <Text style={styles.meta} numberOfLines={1}>{[metaLine(movie), genreList(movie.genres)].filter(Boolean).join(' · ')}</Text>
         {movie.overview ? <Text style={styles.overview} numberOfLines={3}>{movie.overview}</Text> : null}
         {providers.length ? (
           <View style={styles.providers}>
-            <Text style={styles.providersLabel}>Stream on</Text>
+            <Text style={styles.providersLabel}>{t('Stream on')}</Text>
             {providers.slice(0, 4).map((p: any) => p.logo ? <Image key={p.id} source={{ uri: p.logo }} style={styles.providerLogo} /> : null)}
           </View>
         ) : null}
@@ -62,8 +63,8 @@ function Ghost({ action, strength }: { action: Action | null; strength: SharedVa
   return (
     <Animated.View pointerEvents="none" style={[styles.ghost, { borderColor: g.color, shadowColor: g.color }, style]}>
       <Icon name={g.symbol} fallback={g.glyph} size={46} color={g.color} />
-      <Text style={[styles.ghostLabel, { color: g.color }]}>{g.label}</Text>
-      <Text style={styles.ghostDetail}>{g.detail}</Text>
+      <Text style={[styles.ghostLabel, { color: g.color }]}>{t(g.label).toUpperCase()}</Text>
+      <Text style={styles.ghostDetail}>{t(g.detail)}</Text>
     </Animated.View>
   );
 }
@@ -76,7 +77,7 @@ function Stamp({ action }: { action: Action }) {
     <Animated.View pointerEvents="none" entering={ZoomIn.duration(220)} exiting={FadeOut.duration(250)} style={styles.stamp}>
       <View style={{ alignItems: 'center', transform: [{ rotate: action === 'pass' ? '8deg' : '-8deg' }] }}>
         <Icon name={g.symbol} fallback={g.glyph} size={92} color={g.color} />
-        <Text style={[styles.stampLabel, { color: g.color }]}>{g.label}</Text>
+        <Text style={[styles.stampLabel, { color: g.color }]}>{t(g.label).toUpperCase()}</Text>
       </View>
     </Animated.View>
   );
@@ -137,10 +138,10 @@ function TopCard({ movie, reason, progress, onPreview, onCommit, onOpen }: {
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View style={[styles.card, cardStyle]} accessible accessibilityLabel={`${movie.title}. Swipe right for watchlist, left to pass, up if you loved it, down if not for you.`}>
+      <Animated.View style={[styles.card, cardStyle]} accessible accessibilityLabel={`${movie.title}. ${t('Swipe right for watchlist, left to pass, up if you loved it, down if not for you.')}`}>
         <CardFace movie={movie} reason={reason} />
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glow, { borderColor: preview ? GESTURE[preview].color : 'transparent' }, glowStyle]} />
-        <Pressable onPress={onOpen} style={styles.more} hitSlop={8} accessibilityLabel={`More about ${movie.title}`}>
+        <Pressable onPress={onOpen} style={styles.more} hitSlop={8} accessibilityLabel={t('More about {title}', { title: movie.title })}>
           <Icon name="info.circle" fallback="ⓘ" size={24} color="#fff" />
         </Pressable>
       </Animated.View>

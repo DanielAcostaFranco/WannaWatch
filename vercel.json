@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci && npm ci --prefix mobile",
+  "buildCommand": "cd mobile && npx expo export --platform web && cp -R ../public/catalog dist/catalog",
+  "outputDirectory": "mobile/dist",
+  "rewrites": [
+    { "source": "/((?!api/|catalog/|_expo/|assets/).*)", "destination": "/index.html" }
+  ],
+  "headers": [
+    { "source": "/catalog/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=86400" }] }
+  ]
+}

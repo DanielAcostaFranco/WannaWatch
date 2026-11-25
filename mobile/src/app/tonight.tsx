@@ -4,12 +4,13 @@ import Slider from '@react-native-community/slider';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { computeTonight, getState, initialTonightOptions, rememberTonightOptions, shortServiceName, skipTonightPicks, useEngine, type TonightOptions, type TonightPick } from '@/lib/engine';
-import { Button, Poster, usePalette } from '@/lib/ui';
+import { computeTonight, getState, initialTonightOptions, rememberTonightOptions, shortServiceName, skipTonightPicks, useEngine, watchOn, type TonightOptions, type TonightPick } from '@/lib/engine';
+import { Button, genreList, Poster, usePalette } from '@/lib/ui';
 import { formatLength, LENGTH_ANY, MOODS, TONIGHT_COMPANY, TONIGHT_LENGTH } from '../../../src/constants.js';
 import { reasonFor } from '../../../src/views/common.js';
+import { t } from '@/lib/i18n';
 
 const RANKS = ['Best match', 'Also great', 'Something different'];
 
@@ -37,7 +38,7 @@ export default function TonightScreen() {
     let live = true;
     computeTonight(options)
       .then(picks => { if (live) setResult({ key, picks, error: '' }); })
-      .catch((e: any) => { if (live) setResult({ key, picks: [], error: e?.message || 'Couldn’t pick movies.' }); });
+      .catch((e: any) => { if (live) setResult({ key, picks: [], error: e?.message || t('Couldn’t pick movies.') }); });
     return () => { live = false; };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -57,20 +58,20 @@ export default function TonightScreen() {
 
   return (
     <ScrollView style={{ backgroundColor: p.elevated }} contentContainerStyle={styles.content}>
-      <Text style={[styles.eyebrow, { color: p.tint }]}>✦ TONIGHT</Text>
-      <Text style={[styles.title, { color: p.label }]}>Here’s what to watch</Text>
-      <Text style={[styles.subtitle, { color: p.label2 }]}>Three picks for you. Tap a chip to fine-tune, or just pick one.</Text>
+      <Text style={[styles.eyebrow, { color: p.tint }]}>✦ {t('Tonight').toUpperCase()}</Text>
+      <Text style={[styles.title, { color: p.label }]}>{t('Here’s what to watch')}</Text>
+      <Text style={[styles.subtitle, { color: p.label2 }]}>{t('Three picks for you. Tap a chip to fine-tune, or just pick one.')}</Text>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} style={styles.chipScroll}>
-        {Object.entries(MOODS).map(([value, mood]) => <OptionChip key={value} label={mood.label} on={options.mood === value} onPress={() => choose('mood', value)} />)}
+        {Object.entries(MOODS).map(([value, mood]) => <OptionChip key={value} label={t(mood.label)} on={options.mood === value} onPress={() => choose('mood', value)} />)}
       </ScrollView>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow} style={styles.chipScroll}>
-        {Object.entries(TONIGHT_COMPANY).map(([value, company]) => <OptionChip key={value} label={company.label} on={options.company === value} onPress={() => choose('company', value)} />)}
+        {Object.entries(TONIGHT_COMPANY).map(([value, company]) => <OptionChip key={value} label={t(company.label)} on={options.company === value} onPress={() => choose('company', value)} />)}
       </ScrollView>
 
       <View style={[styles.lengthBox, { backgroundColor: p.cell }]}>
         <View style={styles.lengthHead}>
-          <Text style={{ color: p.label2, fontSize: 15 }}>Length</Text>
+          <Text style={{ color: p.label2, fontSize: 15 }}>{t('Length')}</Text>
           <Text style={{ color: p.label, fontSize: 15, fontWeight: '600' }}>{formatLength(shownMinutes)}</Text>
         </View>
         <Slider
@@ -83,20 +84,20 @@ export default function TonightScreen() {
           maximumTrackTintColor={p.fill}
           onValueChange={setDragMinutes}
           onSlidingComplete={setLength}
-          accessibilityLabel="Maximum length"
+          accessibilityLabel={t('Maximum length')}
         />
         <View style={styles.lengthHead}>
-          <Text style={{ color: p.label2, fontSize: 12 }}>Shorter</Text>
-          <Text style={{ color: p.label2, fontSize: 12 }}>Any length</Text>
+          <Text style={{ color: p.label2, fontSize: 12 }}>{t('Shorter')}</Text>
+          <Text style={{ color: p.label2, fontSize: 12 }}>{t('Any length')}</Text>
         </View>
       </View>
 
       {loading ? (
-        <View style={styles.center}><ActivityIndicator /><Text style={{ color: p.label2, marginTop: 8 }}>Finding the best fits…</Text></View>
+        <View style={styles.center}><ActivityIndicator /><Text style={{ color: p.label2, marginTop: 8 }}>{t('Finding the best fits…')}</Text></View>
       ) : result?.error ? (
         <Text style={[styles.empty, { color: p.label2 }]}>{result.error}</Text>
       ) : !picks.length ? (
-        <Text style={[styles.empty, { color: p.label2 }]}>No picks for that combo. Try another chip, or swipe a few more movies so we learn your taste.</Text>
+        <Text style={[styles.empty, { color: p.label2 }]}>{t('No picks for that combo. Try another chip, or swipe a few more movies so we learn your taste.')}</Text>
       ) : (
         <>
           {picks.map((pick, index) => {
@@ -107,32 +108,32 @@ export default function TonightScreen() {
                 <Pressable style={styles.pickMain} onPress={() => router.push(`/movie/${pick.movie.id}` as any)} accessibilityLabel={pick.movie.title}>
                   <Poster movie={pick.movie} style={styles.poster} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.rank, { color: p.tint }]}>{RANKS[index] || ''}</Text>
+                    <Text style={[styles.rank, { color: p.tint }]}>{RANKS[index] ? t(RANKS[index]) : ''}</Text>
                     <Text style={[styles.pickTitle, { color: p.label }]} numberOfLines={2}>{pick.movie.title}</Text>
-                    <Text style={{ color: p.label2, fontSize: 13 }} numberOfLines={1}>{[pick.movie.year, (pick.movie.genres || []).join(', ')].filter(Boolean).join(' · ')}</Text>
+                    <Text style={{ color: p.label2, fontSize: 13 }} numberOfLines={1}>{[pick.movie.year, genreList(pick.movie.genres)].filter(Boolean).join(' · ')}</Text>
                     <View style={styles.reasons}>
                       {reasons.map((reason, i) => (
-                        <Text key={reason} style={[styles.reason, { backgroundColor: i === 0 ? p.tintSoft : p.fill, color: i === 0 ? p.tint : p.label }]}>{reason}</Text>
+                        <Text key={reason} style={[styles.reason, { backgroundColor: i === 0 ? p.tintSoft : p.fill, color: i === 0 ? p.tint : p.label }]}>{t(reason)}</Text>
                       ))}
                     </View>
                   </View>
                 </Pressable>
                 {provider ? (
-                  <Pressable onPress={() => Linking.openURL(provider.url)} style={[styles.watch, { backgroundColor: p.tint }]}>
+                  <Pressable onPress={() => watchOn(pick.movie, provider.url)} style={[styles.watch, { backgroundColor: p.tint }]}>
                     {provider.logo ? <Image source={{ uri: provider.logo }} style={styles.watchLogo} /> : null}
-                    <Text style={styles.watchText}>Watch on {shortServiceName(provider.name)}</Text>
+                    <Text style={styles.watchText}>{t('Watch on {service}', { service: shortServiceName(provider.name) })}</Text>
                   </Pressable>
                 ) : null}
               </View>
             );
           })}
-          <Button kind="gray" title="↻ Show 3 More" onPress={more} style={{ marginTop: 4 }} />
+          <Button kind="gray" title={`↻ ${t('Show 3 More')}`} onPress={more} style={{ marginTop: 4 }} />
         </>
       )}
 
       {noServices ? (
         <Pressable onPress={() => { router.back(); router.push('/services' as any); }} style={[styles.hint, { backgroundColor: p.tintSoft }]}>
-          <Text style={{ color: p.label, flex: 1, fontSize: 14, lineHeight: 19 }}>Tell us which streaming services you have, and picks will favor what you can watch right now.</Text>
+          <Text style={{ color: p.label, flex: 1, fontSize: 14, lineHeight: 19 }}>{t('Tell us which streaming services you have, and picks will favor what you can watch right now.')}</Text>
           <Text style={{ color: p.label3, fontSize: 22 }}>›</Text>
         </Pressable>
       ) : null}

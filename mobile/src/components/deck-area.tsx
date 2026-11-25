@@ -7,6 +7,7 @@ import { SwipeDeck } from '@/components/swipe-deck';
 import { deck, retryCatalog, swipe, useEngine } from '@/lib/engine';
 import { Button, usePalette } from '@/lib/ui';
 import { reasonFor } from '../../../src/views/common.js';
+import { t } from '@/lib/i18n';
 
 export const openMovie = (id: number, extra = '') => router.push(`/movie/${id}${extra}` as any);
 
@@ -20,20 +21,20 @@ export function DeckArea({ onboarding }: { onboarding?: boolean }) {
       <View style={styles.center}>
         {d.error ? (
           <>
-            <Text style={[styles.emptyTitle, { color: p.label }]}>Can’t reach the movie catalog</Text>
+            <Text style={[styles.emptyTitle, { color: p.label }]}>{t('Can’t reach the movie catalog')}</Text>
             <Text style={[styles.emptyBody, { color: p.label2 }]}>{d.error}</Text>
-            <Button title="Try Again" onPress={retryCatalog} />
+            <Button title={t('Try Again')} onPress={retryCatalog} />
           </>
         ) : d.loading ? (
           <>
             <ActivityIndicator />
-            <Text style={[styles.emptyBody, { color: p.label2 }]}>Finding movies for you…</Text>
+            <Text style={[styles.emptyBody, { color: p.label2 }]}>{t('Finding movies for you…')}</Text>
           </>
         ) : (
           <>
-            <Text style={[styles.emptyTitle, { color: p.label }]}>You’re all caught up</Text>
-            <Text style={[styles.emptyBody, { color: p.label2 }]}>Try broadening your taste in Profile, or search for something specific.</Text>
-            <Button title="Find More" onPress={retryCatalog} />
+            <Text style={[styles.emptyTitle, { color: p.label }]}>{t('You’re all caught up')}</Text>
+            <Text style={[styles.emptyBody, { color: p.label2 }]}>{t('Try broadening your taste in Profile, or search for something specific.')}</Text>
+            <Button title={t('Find More')} onPress={retryCatalog} />
           </>
         )}
       </View>

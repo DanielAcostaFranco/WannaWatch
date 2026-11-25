@@ -4,16 +4,17 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
 import { TrailerPlayer } from '@/components/trailer-player';
-import { ensureDetails, entryFor, findMovie, markSeen, rate, toggleWatchlist, tonightPick, unmarkSeen, useEngine } from '@/lib/engine';
-import { Button, Group, Icon, metaLine, Poster, Row, SectionFooter, SectionHeader, Stars, usePalette } from '@/lib/ui';
+import { ensureDetails, entryFor, findMovie, markSeen, rate, toggleWatchlist, pickWatchlistMovie, tonightPick, unmarkSeen, useEngine, watchlist, watchOn } from '@/lib/engine';
+import { Button, genreList, Group, Icon, metaLine, Poster, Row, SectionFooter, SectionHeader, Stars, usePalette } from '@/lib/ui';
 import { REGIONS } from '../../../../src/constants.js';
 import { imageUrl } from '../../../../src/tmdb.js';
+import { t } from '@/lib/i18n';
 
 export default function MovieScreen() {
-  const { id, tonight } = useLocalSearchParams<{ id: string; tonight?: string }>();
+  const { id, tonight, from, skip } = useLocalSearchParams<{ id: string; tonight?: string; from?: string; skip?: string }>();
   const state = useEngine();
   const p = usePalette();
   const [error, setError] = useState('');
@@ -25,7 +26,7 @@ export default function MovieScreen() {
 
   useEffect(() => {
     // Opened by link or after a reload: the movie may not be in memory yet, so load it by id.
-    ensureDetails(movie || { id: Number(id) }).catch((e: any) => setError(e?.message || 'Couldn’t load details.'));
+    ensureDetails(movie || { id: Number(id) }).catch((e: any) => setError(e?.message || t('Couldn’t load details.')));
   }, [id, state.prefs.region]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!movie) {
@@ -56,6 +57,14 @@ export default function MovieScreen() {
     } finally { setPicking(false); }
   };
 
+  // "Pick One for Me" from the Watchlist: cycle through it without repeating until all were offered.
+  const pickAnotherSaved = () => {
+    const seen = [...(skip ? skip.split(',').map(Number) : []), movie.id];
+    const skipped = seen.length >= watchlist().length ? [movie.id] : seen; // everything offered: start over
+    const next = pickWatchlistMovie(skipped);
+    if (next && next.id !== movie.id) router.replace(`/movie/${next.id}?from=watchlist&skip=${skipped.join(',')}` as any);
+  };
+
   return (
     <View style={[styles.fill, { backgroundColor: p.elevated }]}>
       <ScrollView ref={scroller} contentContainerStyle={{ paddingBottom: 48 }}>
@@ -63,7 +72,7 @@ export default function MovieScreen() {
           {playing ? (
             <>
               <TrailerPlayer videoId={details.trailer} />
-              <Pressable style={styles.closeTrailer} onPress={() => setPlayingId(null)} hitSlop={8} accessibilityLabel="Close trailer">
+              <Pressable style={styles.closeTrailer} onPress={() => setPlayingId(null)} hitSlop={8} accessibilityLabel={t('Close trailer')}>
                 <Text style={styles.closeTrailerText}>✕</Text>
               </Pressable>
             </>
@@ -72,7 +81,7 @@ export default function MovieScreen() {
               {backdrop ? <Image source={{ uri: backdrop }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
               <LinearGradient colors={['rgba(0,0,0,0.3)', 'transparent', 'transparent', p.elevated]} locations={[0, 0.35, 0.55, 1]} style={StyleSheet.absoluteFill} />
               {details?.trailer ? (
-                <Pressable style={styles.play} onPress={playTrailer} accessibilityLabel="Play trailer">
+                <Pressable style={styles.play} onPress={playTrailer} accessibilityLabel={t('Play trailer')}>
                   <Icon name="play.fill" fallback="▶" size={26} color="#fff" />
                 </Pressable>
               ) : null}
@@ -82,8 +91,13 @@ export default function MovieScreen() {
 
         {tonight ? (
           <View style={styles.tonightBar}>
-            <Text style={[styles.tonightLabel, { color: p.tint }]}>✦ TONIGHT’S PICK</Text>
-            <Pressable onPress={pickAnother} disabled={picking}><Text style={[styles.link, { color: p.tint }]}>{picking ? 'Picking…' : 'Pick Another'}</Text></Pressable>
+            <Text style={[styles.tonightLabel, { color: p.tint }]}>✦ {t('Tonight’s Pick').toUpperCase()}</Text>
+            <Pressable onPress={pickAnother} disabled={picking}><Text style={[styles.link, { color: p.tint }]}>{picking ? t('Picking…') : t('Pick Another')}</Text></Pressable>
+          </View>
+        ) : from === 'watchlist' ? (
+          <View style={styles.tonightBar}>
+            <Text style={[styles.tonightLabel, { color: p.tint }]}>{t('From Your Watchlist').toUpperCase()}</Text>
+            <Pressable onPress={pickAnotherSaved}><Text style={[styles.link, { color: p.tint }]}>{t('Pick Another')}</Text></Pressable>
           </View>
         ) : null}
 
@@ -92,20 +106,20 @@ export default function MovieScreen() {
           <View style={{ flex: 1 }}>
             <Text style={[styles.title, { color: p.label }]}>{movie.title}</Text>
             <Text style={[styles.meta, { color: p.label2 }]}>{metaLine(movie)}</Text>
-            <Text style={[styles.meta, { color: p.label2 }]}>{(movie.genres || []).join(', ')}</Text>
+            <Text style={[styles.meta, { color: p.label2 }]}>{genreList(movie.genres)}</Text>
             {movie.voteAverage ? <Text style={[styles.meta, { color: p.label2 }]}><Text style={{ color: p.orange }}>★</Text> <Text style={{ color: p.label, fontWeight: '700' }}>{movie.voteAverage.toFixed(1)}</Text> TMDB</Text> : null}
           </View>
         </View>
 
         <View style={styles.buttons}>
-          <Button style={{ flex: 1 }} kind={onWatchlist ? 'tinted' : 'filled'} title={onWatchlist ? '✓ On Watchlist' : '＋ Watchlist'} onPress={() => toggleWatchlist(movie)} />
-          {details?.trailer && !playing ? <Button style={{ flex: 1 }} kind="gray" title="▶ Trailer" onPress={playTrailer} /> : null}
+          <Button style={{ flex: 1 }} kind={onWatchlist ? 'tinted' : 'filled'} title={onWatchlist ? `✓ ${t('On Watchlist')}` : `＋ ${t('Watchlist')}`} onPress={() => toggleWatchlist(movie)} />
+          {details?.trailer && !playing ? <Button style={{ flex: 1 }} kind="gray" title={`▶ ${t('Trailer')}`} onPress={playTrailer} /> : null}
         </View>
 
         {details?.tagline ? <Text style={[styles.tagline, { color: p.label2 }]}>{details.tagline}</Text> : null}
         {movie.overview ? <Text style={[styles.overview, { color: p.label }]}>{movie.overview}</Text> : null}
 
-        <SectionHeader>Have you seen it?</SectionHeader>
+        <SectionHeader>{t('Have you seen it?')}</SectionHeader>
         <Group>
           <View style={[styles.segment, { backgroundColor: p.fill }]}>
             {(['seen-like', 'seen-dislike'] as const).map(reaction => {
@@ -117,30 +131,30 @@ export default function MovieScreen() {
               );
             })}
           </View>
-          <Row title="Your Rating" right={<Stars value={entry?.rating ?? null} onChange={n => rate(movie, n)} />} last={entry?.status !== 'seen'} />
-          {entry?.status === 'seen' ? <Row title="Mark as Not Seen" destructive centered last onPress={() => unmarkSeen(movie)} /> : null}
+          <Row title={t('Your Rating')} right={<Stars value={entry?.rating ?? null} onChange={n => rate(movie, n)} />} last={entry?.status !== 'seen'} />
+          {entry?.status === 'seen' ? <Row title={t('Mark as Not Seen')} destructive centered last onPress={() => unmarkSeen(movie)} /> : null}
         </Group>
 
         {!details ? (
           <View style={styles.center}>{error ? <Text style={{ color: p.label2 }}>{error}</Text> : <ActivityIndicator style={{ marginTop: 24 }} />}</View>
         ) : (
           <>
-            <SectionHeader>{`Where to watch · ${region}`}</SectionHeader>
+            <SectionHeader>{`${t('Where to Watch')} · ${t(region)}`}</SectionHeader>
             {providers.stream.length ? (
               <Group>
                 {[...providers.stream].sort((a: any, b: any) => Number(mine.has(b.id)) - Number(mine.has(a.id))).map((item: any, i: number) => (
-                  <Row key={item.id} title={item.name} onPress={() => Linking.openURL(item.url)} last={i === providers.stream.length - 1}
+                  <Row key={item.id} title={item.name} onPress={() => watchOn(movie, item.url)} last={i === providers.stream.length - 1}
                     subtitle={mine.has(item.id) ? 'Your service' : item.kind === 'ads' ? 'Free with ads' : item.kind === 'free' ? 'Free' : undefined}
                     left={item.logo ? <Image source={{ uri: item.logo }} style={styles.providerLogo} /> : undefined} right={<Text style={{ color: p.tint }}>↗</Text>} />
                 ))}
               </Group>
-            ) : <SectionFooter>Not available to stream in {region} right now.</SectionFooter>}
+            ) : <SectionFooter>{t('Not available to stream in {region} right now.', { region: t(region) })}</SectionFooter>}
             {rentBuy.length ? (
               <>
-                <SectionHeader>Rent or buy</SectionHeader>
+                <SectionHeader>{t('Rent or buy')}</SectionHeader>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
                   {rentBuy.map((item: any) => (
-                    <Pressable key={item.id} style={styles.stripItem} onPress={() => Linking.openURL(item.url)}>
+                    <Pressable key={item.id} style={styles.stripItem} onPress={() => watchOn(movie, item.url)}>
                       {item.logo ? <Image source={{ uri: item.logo }} style={styles.stripLogo} /> : null}
                       <Text numberOfLines={2} style={[styles.stripText, { color: p.label2 }]}>{item.name.replace(/ (Store|Movies|Video)$/, '')}</Text>
                     </Pressable>
@@ -148,12 +162,12 @@ export default function MovieScreen() {
                 </ScrollView>
               </>
             ) : null}
-            <SectionFooter>Availability from JustWatch via TMDB.</SectionFooter>
+            <SectionFooter>{t('Availability from JustWatch via TMDB.')}</SectionFooter>
 
-            {details.directors.length ? <Text style={[styles.credit, { color: p.label }]}><Text style={{ color: p.label2 }}>Directed by </Text>{details.directors.map((d: any) => d.name).join(', ')}</Text> : null}
+            {details.directors.length ? <Text style={[styles.credit, { color: p.label }]}><Text style={{ color: p.label2 }}>{t('Directed by')} </Text>{details.directors.map((d: any) => d.name).join(', ')}</Text> : null}
             {details.cast.length ? (
               <>
-                <SectionHeader>Cast</SectionHeader>
+                <SectionHeader>{t('Cast')}</SectionHeader>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
                   {details.cast.slice(0, 12).map((person: any) => (
                     <View key={person.id} style={styles.cast}>
@@ -167,10 +181,10 @@ export default function MovieScreen() {
             ) : null}
           </>
         )}
-        <SectionFooter>Movie data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</SectionFooter>
+        <SectionFooter>{t('Movie data from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.')}</SectionFooter>
       </ScrollView>
-      <Pressable style={styles.done} onPress={() => router.back()} accessibilityLabel="Close">
-        <Text style={styles.doneText}>Done</Text>
+      <Pressable style={styles.done} onPress={() => router.back()} accessibilityLabel={t('Close')}>
+        <Text style={styles.doneText}>{t('Done')}</Text>
       </Pressable>
     </View>
   );

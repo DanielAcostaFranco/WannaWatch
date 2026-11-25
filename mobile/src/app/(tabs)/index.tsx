@@ -6,8 +6,10 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-screens/experimental';
 
 import { DeckArea } from '@/components/deck-area';
+import { WatchCheck } from '@/components/watch-check';
 import { canUndo, undo, useEngine } from '@/lib/engine';
 import { Icon, LargeTitle, usePalette } from '@/lib/ui';
+import { t } from '@/lib/i18n';
 
 export default function DiscoverScreen() {
   useEngine(); // re-render when the deck or undo stack changes
@@ -19,15 +21,16 @@ export default function DiscoverScreen() {
     <SafeAreaView style={[styles.fill, { backgroundColor: p.bg }]} edges={{ top: true, bottom: true }}>
       <LargeTitle right={
         <View style={styles.headerActions}>
-          <Pressable onPress={doUndo} disabled={!canUndo()} style={[styles.iconButton, { backgroundColor: p.fill, opacity: canUndo() ? 1 : 0.4 }]} accessibilityLabel="Undo last swipe">
+          <Pressable onPress={doUndo} disabled={!canUndo()} style={[styles.iconButton, { backgroundColor: p.fill, opacity: canUndo() ? 1 : 0.4 }]} accessibilityLabel={t('Undo last swipe')}>
             <Icon name="arrow.uturn.backward" fallback="↺" size={18} color={p.tint} />
           </Pressable>
-          <Pressable onPress={tonight} style={[styles.tonight, { backgroundColor: p.tint }]} accessibilityLabel="What to watch tonight">
+          <Pressable onPress={tonight} style={[styles.tonight, { backgroundColor: p.tint }]} accessibilityLabel={t('What to watch tonight')}>
             <Icon name="wand.and.stars" fallback="✦" size={16} color="#fff" />
-            <Text style={styles.tonightText}>Tonight</Text>
+            <Text style={styles.tonightText}>{t('Tonight')}</Text>
           </Pressable>
         </View>
-      }>Discover</LargeTitle>
+      }>{t('Discover')}</LargeTitle>
+      <WatchCheck />
       <DeckArea />
     </SafeAreaView>
   );

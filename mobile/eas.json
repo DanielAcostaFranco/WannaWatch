@@ -1,0 +1,18 @@
+{
+  "cli": {
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://wanna-watch-beta.vercel.app",
+        "EXPO_PUBLIC_SUPABASE_URL": "https://tkzjmfkzxihfqbjyyhtu.supabase.co",
+        "EXPO_PUBLIC_SUPABASE_KEY": "sb_publishable_BTXn8D7vi_D1IBA6BFynDQ_uFMaOTSj"
+      }
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

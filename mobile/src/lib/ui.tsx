@@ -5,6 +5,7 @@ import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextS
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { imageUrl } from '../../../src/tmdb.js';
+import { t } from './i18n';
 
 // iOS system colors (light / dark), matching the web app's tokens.
 const light = {
@@ -26,10 +27,10 @@ export function usePalette(): Palette {
 
 // Gesture colors from the web app's ghost effect.
 export const GESTURE = {
-  want: { color: '#64d995', label: 'WATCHLIST', detail: 'Want to see it', symbol: 'bookmark.fill', glyph: '＋' },
-  pass: { color: '#ff4d59', label: 'PASS', detail: 'Not interested', symbol: 'xmark', glyph: '✕' },
-  'seen-like': { color: '#ffd166', label: 'LOVED IT', detail: 'Seen & liked', symbol: 'heart.fill', glyph: '♥' },
-  'seen-dislike': { color: '#b7aec8', label: 'NOT FOR ME', detail: 'Seen & disliked', symbol: 'hand.thumbsdown.fill', glyph: '✕' },
+  want: { color: '#64d995', label: 'Watchlist', detail: 'Want to see it', symbol: 'bookmark.fill', glyph: '＋' },
+  pass: { color: '#ff4d59', label: 'Pass', detail: 'Not interested', symbol: 'xmark', glyph: '✕' },
+  'seen-like': { color: '#ffd166', label: 'Loved It', detail: 'Seen & liked', symbol: 'heart.fill', glyph: '♥' },
+  'seen-dislike': { color: '#b7aec8', label: 'Not for Me', detail: 'Seen & disliked', symbol: 'hand.thumbsdown.fill', glyph: '✕' },
 } as const;
 
 // SF Symbol on iOS, simple glyph fallback elsewhere.
@@ -58,20 +59,22 @@ export function LargeTitle({ children, right }: { children: ReactNode; right?: R
   const p = usePalette();
   return (
     <View style={styles.titleRow}>
-      <Text style={[styles.largeTitle, { color: p.label }]}>{children}</Text>
+      <Text style={[styles.largeTitle, { color: p.label }]}>{typeof children === 'string' ? t(children) : children}</Text>
       {right}
     </View>
   );
 }
 
+const tx = (children: ReactNode) => (typeof children === 'string' ? t(children) : String(children));
+
 export function SectionHeader({ children }: { children: ReactNode }) {
   const p = usePalette();
-  return <Text style={[styles.sectionHeader, { color: p.label2 }]}>{String(children).toUpperCase()}</Text>;
+  return <Text style={[styles.sectionHeader, { color: p.label2 }]}>{tx(children).toUpperCase()}</Text>;
 }
 
 export function SectionFooter({ children }: { children: ReactNode }) {
   const p = usePalette();
-  return <Text style={[styles.sectionFooter, { color: p.label2 }]}>{children}</Text>;
+  return <Text style={[styles.sectionFooter, { color: p.label2 }]}>{typeof children === 'string' ? t(children) : children}</Text>;
 }
 
 export function Group({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -88,9 +91,9 @@ export function Row({ title, subtitle, value, onPress, left, right, destructive,
     <View style={[styles.row, centered && { justifyContent: 'center' }]}>
       {left}
       <View style={[styles.rowText, centered && { alignItems: 'center' }]}>
-        <Text numberOfLines={1} style={[styles.rowTitle, { color: destructive ? p.red : centered ? p.tint : p.label }, titleStyle]}>{title}</Text>
+        <Text numberOfLines={1} style={[styles.rowTitle, { color: destructive ? p.red : centered ? p.tint : p.label }, titleStyle]}>{typeof title === 'string' ? t(title) : title}</Text>
         {typeof subtitle === 'string' && subtitle
-          ? <Text numberOfLines={1} style={[styles.rowSubtitle, { color: p.label2 }]}>{subtitle}</Text>
+          ? <Text numberOfLines={1} style={[styles.rowSubtitle, { color: p.label2 }]}>{t(subtitle)}</Text>
           : subtitle ? <View style={{ marginTop: 3 }}>{subtitle}</View> : null}
       </View>
       {value ? <Text numberOfLines={1} style={[styles.rowValue, { color: p.label2 }]}>{value}</Text> : null}
@@ -108,7 +111,7 @@ export function Stars({ value, onChange, size = 30 }: { value: number | null; on
   return (
     <View style={{ flexDirection: 'row', gap: 2 }}>
       {[1, 2, 3, 4, 5].map(n => (
-        <Pressable key={n} onPress={() => onChange?.(n)} disabled={!onChange} hitSlop={4} accessibilityRole="button" accessibilityLabel={`${n} star${n > 1 ? 's' : ''}`}>
+        <Pressable key={n} onPress={() => onChange?.(n)} disabled={!onChange} hitSlop={4} accessibilityRole="button" accessibilityLabel={t(n > 1 ? '{n} stars' : '{n} star', { n })}>
           <Icon name={n <= (value || 0) ? 'star.fill' : 'star'} fallback={n <= (value || 0) ? '★' : '☆'} size={size * 0.8} color={n <= (value || 0) ? p.orange : p.label3} />
         </Pressable>
       ))}
@@ -120,7 +123,7 @@ export function Chip({ label, on, onPress }: { label: string; on: boolean; onPre
   const p = usePalette();
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [styles.chip, { backgroundColor: on ? p.tint : p.cell, borderColor: on ? p.tint : p.separator, transform: [{ scale: pressed ? 0.95 : 1 }] }]}>
-      <Text style={[styles.chipText, { color: on ? '#fff' : p.label }]}>{on ? '✓ ' : ''}{label}</Text>
+      <Text style={[styles.chipText, { color: on ? '#fff' : p.label }]}>{on ? '✓ ' : ''}{t(label)}</Text>
     </Pressable>
   );
 }
@@ -131,7 +134,7 @@ export function Button({ title, onPress, kind = 'filled', disabled, style }: { t
   const fg = kind === 'filled' ? '#fff' : kind === 'tinted' ? p.tint : p.label;
   return (
     <Pressable disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.button, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.8 : 1 }, style]}>
-      <Text style={[styles.buttonText, { color: fg }]}>{title}</Text>
+      <Text style={[styles.buttonText, { color: fg }]}>{t(title)}</Text>
     </Pressable>
   );
 }
@@ -145,7 +148,7 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
         const on = key === value;
         return (
           <Pressable key={key} onPress={() => onChange(key)} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[styles.segmentButton, on && { backgroundColor: p.segmentOn }]}>
-            <Text style={[styles.segmentText, { color: p.label, fontWeight: on ? '600' : '500' }]}>{label}</Text>
+            <Text style={[styles.segmentText, { color: p.label, fontWeight: on ? '600' : '500' }]}>{t(label)}</Text>
           </Pressable>
         );
       })}
@@ -153,6 +156,7 @@ export function Segmented<T extends string>({ options, value, onChange }: { opti
   );
 }
 
+export const genreList = (genres: string[] = []) => genres.map(genre => t(genre)).join(', ');
 export const metaLine = (movie: any) => [movie.year, formatRuntime(movie.details?.runtime || movie.runtime), movie.details?.certification].filter(Boolean).join(' · ');
 const formatRuntime = (m: number) => (!m ? '' : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`);
 

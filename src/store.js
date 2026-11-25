@@ -1,3 +1,4 @@
+import { learnTaste, reactionSignal, starsSignal } from './catalog.js'
 import { DISCOVER_TIPS, LIMITS } from './constants.js'
 import { emptyModel, ratingSignal, signalFor, train } from './model.js'
 import { actionWeight, learnGenres, movieKey, ratingDelta } from './recommendations.js'
@@ -13,18 +14,26 @@ export function defaultState() {
     onboardingStep: 'welcome',
     calibrated: 0,
     // genreMode: 'prefer' mixes in more favorites, 'only' shows nothing else. ratingMode: 'max' = up to maxRating, 'only' = exactly it.
-    prefs: { genres: [], genreMode: 'prefer', excludedGenres: [], people: [], region: 'US', maxRating: null, ratingMode: 'max', services: [], includeFree: false, servicesOnly: false },
+    prefs: { language: null, genres: [], genreMode: 'prefer', excludedGenres: [], people: [], region: 'US', maxRating: null, ratingMode: 'max', services: [], includeFree: false, servicesOnly: false },
     tonightOptions: {},
     library: {},
     decided: [],
     genreWeights: {},
     model: emptyModel(),
+    // Vector taste model (see taste.js / catalog.js); built once the catalog loads.
+    taste: null,
+    tastePending: [],
     tonightHistory: [],
     current: null,
     recentGenres: [],
     seed: Math.random(),
     tutorialSeen: false,
     tips: { seen: [], swipes: 0 },
+    // Movies the user left the app to watch ("Watch on Netflix"); we ask how it was a few hours later.
+    watchChecks: [],
+    // Where each watchlist movie streams, cached for a day so the Watchlist can sort by "watch now".
+    availabilityCache: {},
+    seenMatches: [], // Watch Together matches already shown ("groupId:movieId")
     legacySavedTitles: [],
   }
 }
@@ -37,7 +46,7 @@ let backend = {
 }
 export function setStorage(adapter) { backend = adapter }
 
-const storage = {
+export const storage = {
   get(key) { try { return backend.getItem(key) ?? null } catch { return null } },
   set(key, value) { try { backend.setItem(key, value); return true } catch { return false } },
   remove(key) { try { backend.removeItem(key) } catch {} },
@@ -80,6 +89,7 @@ export function normalize(raw) {
   if (!['prefer', 'only'].includes(state.prefs.genreMode)) state.prefs.genreMode = 'prefer'
   if (!['max', 'only'].includes(state.prefs.ratingMode)) state.prefs.ratingMode = 'max'
   if (!Array.isArray(state.prefs.services)) state.prefs.services = []
+  if (typeof state.prefs.language !== 'string') state.prefs.language = null // null = follow the device
   state.prefs.includeFree = Boolean(state.prefs.includeFree)
   state.prefs.servicesOnly = Boolean(state.prefs.servicesOnly)
   if (!state.tonightOptions || typeof state.tonightOptions !== 'object') state.tonightOptions = {}
@@ -88,13 +98,13 @@ export function normalize(raw) {
     state.model = emptyModel()
     retrainFromLibrary(state)
   }
-  for (const key of ['decided', 'tonightHistory', 'recentGenres', 'legacySavedTitles']) if (!Array.isArray(state[key])) state[key] = []
+  for (const key of ['decided', 'tonightHistory', 'recentGenres', 'legacySavedTitles', 'watchChecks', 'seenMatches', 'tastePending']) if (!Array.isArray(state[key])) state[key] = []
   const tips = state.tips && typeof state.tips === 'object' ? state.tips : {}
   state.tips = {
     seen: Array.isArray(tips.seen) ? tips.seen.filter(id => typeof id === 'string') : [],
     swipes: Number.isFinite(tips.swipes) && tips.swipes > 0 ? Math.floor(tips.swipes) : 0,
   }
-  for (const key of ['library', 'genreWeights']) if (!state[key] || typeof state[key] !== 'object') state[key] = {}
+  for (const key of ['library', 'genreWeights', 'availabilityCache']) if (!state[key] || typeof state[key] !== 'object') state[key] = {}
   return state
 }
 
@@ -113,6 +123,8 @@ export function loadState() {
 export function persist(state) {
   // Keep the decided list bounded so storage never fills up after years of swiping.
   if (state.decided.length > 5000) state.decided = state.decided.slice(-5000)
+  for (const key of Object.keys(state.availabilityCache)) if (state.library[key]?.status !== 'watchlist') delete state.availabilityCache[key]
+  if (state.watchChecks.length > 20) state.watchChecks = state.watchChecks.slice(-20)
   if (state.tonightHistory.length > 200) state.tonightHistory = state.tonightHistory.slice(-200)
   storage.set(STORAGE_KEY, JSON.stringify(state))
 }
@@ -156,6 +168,7 @@ function setReaction(state, movie, reaction) {
   learnGenres(state, movie, actionWeight(reaction) - actionWeight(previous))
   const signal = signalFor(reaction)
   if (signal) train(state.model, movie, signal.label, signal.weight)
+  learnTaste(state, movie, reactionSignal(reaction))
   entry.reaction = reaction
   entry.updatedAt = Date.now()
   return entry
@@ -168,6 +181,7 @@ export function applySwipe(state, movie, action) {
     learnGenres(state, movie, actionWeight('pass'))
     const signal = signalFor('pass')
     train(state.model, movie, signal.label, signal.weight)
+    learnTaste(state, movie, reactionSignal('pass'))
     pruneEntry(state, movie)
     return { type: 'pass', movie }
   }
@@ -207,6 +221,7 @@ export function setRating(state, movie, rating) {
   learnGenres(state, movie, ratingDelta(previous, rating))
   const signal = ratingSignal(rating)
   train(state.model, movie, signal.label, signal.weight)
+  learnTaste(state, movie, starsSignal(rating))
   entry.rating = rating
   entry.status = 'seen'
   entry.updatedAt = Date.now()
@@ -292,3 +307,58 @@ export function toggleService(state, service) {
   if (index >= 0) list.splice(index, 1)
   else list.push({ id: service.id, name: service.name, logo: service.logo || '' })
 }
+
+// ---- "How was it?" after watching ----
+
+export const WATCH_CHECK = { delay: 2 * 60 * 60 * 1000, snooze: 20 * 60 * 60 * 1000, maxAsks: 2, expire: 14 * 24 * 60 * 60 * 1000 }
+
+// Called when the user taps a "Watch on …" link. Restarts the clock if they open the same movie again.
+export function startWatching(state, movie, now = Date.now()) {
+  if (!movie?.id) return
+  const key = movieKey(movie)
+  state.watchChecks = state.watchChecks.filter(check => check.key !== key)
+  state.watchChecks.push({ key, movie: snapshot(movie), at: now, asks: 0, askedAt: 0 })
+}
+
+// The movie to ask about now, or null: started at least 2 hours ago, not rated since, asked at most twice (a day apart).
+export function dueWatchCheck(state, now = Date.now()) {
+  if (!state.onboarded) return null
+  state.watchChecks = state.watchChecks.filter(check => now - check.at < WATCH_CHECK.expire && check.asks < WATCH_CHECK.maxAsks && !state.library[check.key]?.rating)
+  return [...state.watchChecks].reverse().find(check => now - check.at >= WATCH_CHECK.delay && (!check.asks || now - check.askedAt >= WATCH_CHECK.snooze)) || null
+}
+
+// answer: 1–5 stars (rated it, counts as seen), 'not-yet' (didn't watch, stop asking), or 'later' (ask once more tomorrow).
+export function answerWatchCheck(state, movie, answer, now = Date.now()) {
+  const key = movieKey(movie)
+  const check = state.watchChecks.find(item => item.key === key)
+  if (answer === 'later' && check) {
+    check.asks += 1
+    check.askedAt = now
+    return null
+  }
+  state.watchChecks = state.watchChecks.filter(item => item.key !== key)
+  if (typeof answer === 'number') return setRating(state, check?.movie?.title ? { ...check.movie, ...movie } : movie, answer)
+  return null
+}
+
+// ---- Watchlist availability cache ----
+
+export const AVAILABILITY_TTL = 24 * 60 * 60 * 1000
+
+// Remembers where a movie streams (only the fields the Watchlist needs).
+export function cacheAvailability(state, movie, now = Date.now()) {
+  const providers = movie?.details?.providers
+  if (!providers || !movie.details.region) return
+  const stream = (providers.stream || []).map(({ id, name, logo, url, kind }) => ({ id, name, logo, url, kind }))
+  state.availabilityCache[movieKey(movie)] = { region: movie.details.region, at: now, stream }
+}
+
+// The movie with cached streaming info attached, if it's fresh and for the current region.
+export function withAvailability(state, movie, now = Date.now()) {
+  if (movie?.details?.providers && movie.details.region === state.prefs.region) return movie
+  const cached = state.availabilityCache[movieKey(movie)]
+  if (!cached || cached.region !== state.prefs.region || now - cached.at > AVAILABILITY_TTL) return movie
+  return { ...movie, details: { ...(movie.details || {}), region: cached.region, providers: { stream: cached.stream, rent: [], buy: [] }, cachedOnly: !movie.details } }
+}
+
+export const needsAvailability = (state, movie, now = Date.now()) => !withAvailability(state, movie, now).details?.providers

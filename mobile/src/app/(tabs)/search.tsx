@@ -7,7 +7,8 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, us
 import { SafeAreaView } from 'react-native-screens/experimental';
 
 import { entryFor, loadTrending, search, useEngine, type Movie } from '@/lib/engine';
-import { Group, LargeTitle, Poster, Row, usePalette } from '@/lib/ui';
+import { genreList, Group, LargeTitle, Poster, Row, usePalette } from '@/lib/ui';
+import { t } from '@/lib/i18n';
 
 const open = (movie: Movie) => router.push(`/movie/${movie.id}` as any);
 
@@ -31,31 +32,31 @@ export default function SearchScreen() {
     let live = true;
     loadTrending()
       .then(items => { if (live) setTrendingData({ key: filter, items, error: '' }); })
-      .catch((e: any) => { if (live) setTrendingData({ key: filter, items: [], error: e?.message || 'Can’t load trending movies.' }); });
+      .catch((e: any) => { if (live) setTrendingData({ key: filter, items: [], error: e?.message || t('Can’t load trending movies.') }); });
     return () => { live = false; };
   }, [filter]);
 
   useEffect(() => {
     if (!q) return;
     let live = true;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       search(q)
         .then(items => { if (live) setFound({ key: searchKey, items, error: '' }); })
-        .catch((e: any) => { if (live) setFound({ key: searchKey, items: [], error: e?.message || 'Search isn’t available.' }); });
+        .catch((e: any) => { if (live) setFound({ key: searchKey, items: [], error: e?.message || t('Search isn’t available.') }); });
     }, 280);
-    return () => { live = false; clearTimeout(t); };
+    return () => { live = false; clearTimeout(timer); };
   }, [q, searchKey]);
 
   const tile = (width - 32 - 24) / 3;
   const header = (
     <>
-      <LargeTitle>Search</LargeTitle>
+      <LargeTitle>{t('Search')}</LargeTitle>
       <View style={[styles.field, { backgroundColor: p.fill }]}>
         <Text style={{ color: p.label2, fontSize: 16 }}>⌕</Text>
         <TextInput
           value={query}
           onChangeText={setQuery}
-          placeholder="Movies"
+          placeholder={t('Movies')}
           placeholderTextColor={p.label2}
           style={[styles.input, { color: p.label }]}
           returnKeyType="search"
@@ -76,7 +77,7 @@ export default function SearchScreen() {
           keyExtractor={item => String(item.id)}
           keyboardDismissMode="on-drag"
           ListHeaderComponent={header}
-          ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 32 }} /> : <Text style={[styles.message, { color: p.label2 }]}>No results for “{query.trim()}”</Text>}
+          ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 32 }} /> : <Text style={[styles.message, { color: p.label2 }]}>{t('No results for “{query}”', { query: query.trim() })}</Text>}
           renderItem={({ item, index }) => {
             const entry = entryFor(item);
             const first = index === 0;
@@ -85,7 +86,7 @@ export default function SearchScreen() {
               <Group style={{ borderRadius: 0, borderTopLeftRadius: first ? 12 : 0, borderTopRightRadius: first ? 12 : 0, borderBottomLeftRadius: last ? 12 : 0, borderBottomRightRadius: last ? 12 : 0 }}>
                 <Row
                   title={item.title}
-                  subtitle={[item.year, (item.genres || []).join(', ')].filter(Boolean).join(' · ')}
+                  subtitle={[item.year, genreList(item.genres)].filter(Boolean).join(' · ')}
                   left={<Poster movie={item} size="w154" style={styles.thumb} />}
                   value={entry?.status === 'watchlist' ? '🔖' : entry?.reaction === 'seen-like' ? '♥' : undefined}
                   onPress={() => open(item)}
@@ -110,7 +111,7 @@ export default function SearchScreen() {
         keyboardDismissMode="on-drag"
         columnWrapperStyle={{ gap: 12, paddingHorizontal: 16 }}
         contentContainerStyle={{ gap: 16, paddingBottom: 24 }}
-        ListHeaderComponent={<>{header}<Text style={[styles.section, { color: p.label }]}>Trending This Week</Text></>}
+        ListHeaderComponent={<>{header}<Text style={[styles.section, { color: p.label }]}>{t('Trending This Week')}</Text></>}
         ListEmptyComponent={error ? undefined : <ActivityIndicator style={{ marginTop: 32 }} />}
         renderItem={({ item }) => (
           <Pressable onPress={() => open(item)} style={({ pressed }) => [{ width: tile, opacity: pressed ? 0.7 : 1 }]}>

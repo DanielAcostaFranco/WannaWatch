@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { html, raw } from './lib/html.js'
-import { availability, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, needsRatingCheck, passesRatingFilter, tonightPicks, movieKey, pickTonight, tasteScore } from './recommendations.js'
+import { availability, pickFromWatchlist, rankWatchlist, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, needsRatingCheck, passesRatingFilter, tonightPicks, movieKey, pickTonight, tasteScore } from './recommendations.js'
 import { predict } from './model.js'
-import { applySwipe, clearSeen, defaultState, dismissTip, genreState, setGenreState, migrateLegacy, nextDiscoverTip, normalize, resetTips, setRating, setSeen, setWatchlist, tipVisible, togglePref, watchlistEntries } from './store.js'
+import { cacheAvailability, needsAvailability, withAvailability, answerWatchCheck, applySwipe, clearSeen, defaultState, dueWatchCheck, startWatching, dismissTip, genreState, setGenreState, migrateLegacy, nextDiscoverTip, normalize, resetTips, setRating, setSeen, setWatchlist, tipVisible, togglePref, watchlistEntries } from './store.js'
 import { discoveryLanes, filterParams, mapMovie, ratingAllowed, usCertificationFrom, verifyRatings } from './tmdb.js'
 
 const film = (id, extra = {}) => ({ id, title: `Film ${id}`, year: '2020', genres: ['Drama'], poster: '/p.jpg', voteAverage: 7, voteCount: 500, popularity: 20, ...extra })
@@ -347,6 +347,22 @@ test('Tonight chips: time, mood and family filters', () => {
   assert.equal(tonightPicks([drama, comedy, horror], state, { mood: 'laugh' }, 1)[0].movie.id, 2)
 })
 
+test('Tonight: watchlist movies compete when allowed, and still respect the length', () => {
+  const state = defaultState()
+  const details = runtime => ({ runtime, certification: 'PG', providers: { stream: [], rent: [], buy: [] } })
+  const saved = film(1, { genres: ['Drama'], details: details(100) })
+  const savedLong = film(2, { genres: ['Comedy'], details: details(160) })
+  const other = film(3, { genres: ['Action'], details: details(95) })
+  state.library['tmdb:1'] = { movie: saved, status: 'watchlist' }
+  state.library['tmdb:2'] = { movie: savedLong, status: 'watchlist' }
+  const scores = new Map([[1, 60], [2, 70], [3, 50]])
+  const watchlist = new Set([1, 2])
+  assert.deepEqual(tonightPicks([saved, other], state, {}).map(p => p.movie.id), [3], 'without the flag, library movies stay out')
+  const picks = tonightPicks([saved, savedLong, other], state, { maxMinutes: 105, scores, watchlist })
+  assert.deepEqual(picks.map(p => p.movie.id), [1, 3])
+  assert.equal(picks[0].reasons[0], 'On your watchlist')
+})
+
 test('Tonight starts shorter on a late weeknight and remembers your chips', () => {
   assert.equal(defaultTonightOptions(new Date(2026, 10, 24, 22, 30)).maxMinutes, 105, 'Tuesday 10:30pm')
   assert.equal(defaultTonightOptions(new Date(2026, 10, 28, 16, 0)).maxMinutes, null, 'Saturday afternoon')
@@ -363,4 +379,95 @@ test('a mood never suggests something that clashes with it', () => {
   const ids = tonightPicks([warAnimation, romcom, family, music], state, { mood: 'easy' }).map(pick => pick.movie.id)
   assert.equal(ids.includes(1), false, 'Grave of the Fireflies is not an easy watch')
   assert.equal(ids.length, 3)
+})
+
+test('asks how a movie was a couple of hours after leaving to watch it', () => {
+  const state = defaultState(); state.onboarded = true
+  const hour = 60 * 60 * 1000
+  const arrival = film(11, { title: 'Arrival' })
+  setWatchlist(state, arrival, true)
+  startWatching(state, arrival, 0)
+  assert.equal(dueWatchCheck(state, hour), null, 'too early')
+  assert.equal(dueWatchCheck(state, 3 * hour)?.movie.title, 'Arrival')
+  answerWatchCheck(state, arrival, 'later', 3 * hour)
+  assert.equal(dueWatchCheck(state, 4 * hour), null, 'snoozed until tomorrow')
+  assert.equal(dueWatchCheck(state, 24 * hour)?.movie.title, 'Arrival')
+  answerWatchCheck(state, arrival, 5, 24 * hour)
+  assert.equal(state.library['tmdb:11'].rating, 5)
+  assert.equal(state.library['tmdb:11'].status, 'seen', 'leaves the watchlist')
+  assert.equal(dueWatchCheck(state, 30 * hour), null)
+})
+
+test('watch checks stop after two asks or a "not yet"', () => {
+  const state = defaultState(); state.onboarded = true
+  const day = 24 * 60 * 60 * 1000
+  startWatching(state, film(12), 0)
+  answerWatchCheck(state, film(12), 'later', day)
+  answerWatchCheck(state, film(12), 'later', 2 * day)
+  assert.equal(dueWatchCheck(state, 3 * day), null)
+  startWatching(state, film(13), 0)
+  answerWatchCheck(state, film(13), 'not-yet', day)
+  assert.equal(dueWatchCheck(state, 2 * day), null)
+  assert.equal(state.library['tmdb:13'], undefined, 'nothing recorded')
+})
+
+test('watchlist sorts what you can stream now first and picks from it', () => {
+  const state = defaultState()
+  state.prefs.services = [{ id: 8, name: 'Netflix' }]
+  const providers = stream => ({ region: 'US', providers: { stream, rent: [], buy: [] } })
+  const rentOnly = film(21, { voteAverage: 9, details: providers([]) })
+  const onNetflix = film(22, { voteAverage: 6, details: providers([{ id: 8, name: 'Netflix', kind: 'subscription' }]) })
+  const elsewhere = film(23, { details: providers([{ id: 337, name: 'Disney Plus', kind: 'subscription' }]) })
+  const unknown = film(24)
+  const ranked = rankWatchlist([rentOnly, unknown, elsewhere, onNetflix], state)
+  assert.deepEqual(ranked.map(item => item.movie.id), [22, 23, 21, 24])
+  assert.equal(ranked[1].elsewhere.name, 'Disney Plus')
+  assert.equal(pickFromWatchlist([rentOnly, onNetflix, elsewhere], state).movie.id, 22)
+  assert.equal(pickFromWatchlist([rentOnly, onNetflix, elsewhere], state, [22]).movie.id, 23)
+})
+
+test('availability cache feeds the watchlist for a day', () => {
+  const state = defaultState()
+  const movie = film(25, { details: { region: 'US', providers: { stream: [{ id: 8, name: 'Netflix', kind: 'subscription', url: 'u' }], rent: [], buy: [] } } })
+  setWatchlist(state, movie, true)
+  cacheAvailability(state, movie, 0)
+  const bare = film(25)
+  assert.equal(withAvailability(state, bare, 1000).details.providers.stream[0].name, 'Netflix')
+  assert.equal(needsAvailability(state, bare, 2 * 24 * 60 * 60 * 1000), true, 'expires')
+  state.prefs.region = 'MX'
+  assert.equal(needsAvailability(state, bare, 1000), true, 'other region')
+})
+
+test('language detection and translation fallback', async () => {
+  const { detectLanguage, setLanguage, t, tmdbLocale } = await import('./i18n.js')
+  assert.equal(detectLanguage(['es-MX', 'en-US']), 'es')
+  assert.equal(detectLanguage(['ru-RU', 'pt-BR']), 'pt')
+  assert.equal(detectLanguage(['ru-RU']), 'en')
+  setLanguage('es', 'MX')
+  assert.equal(t('How was {title}?', { title: 'Dune' }), '¿Qué tal estuvo Dune?')
+  assert.equal(t('Some new string'), 'Some new string', 'falls back to English')
+  assert.equal(tmdbLocale(), 'es-MX')
+  setLanguage('es', 'ES')
+  assert.equal(tmdbLocale(), 'es-ES')
+  setLanguage('en', 'US')
+})
+
+test('group matches need you plus at least one friend', async () => {
+  const { groupMatches, friendsWhoWant } = await import('./recommendations.js')
+  const state = defaultState()
+  setWatchlist(state, film(31, { title: 'Dune' }), true)
+  setWatchlist(state, film(32, { title: 'Up' }), true)
+  const group = {
+    id: 'g1',
+    members: [{ id: 'me', name: 'Me', me: true }, { id: 'ana', name: 'Ana' }, { id: 'leo', name: 'Leo' }],
+    watchlists: [
+      { userId: 'ana', movie: film(31, { title: 'Dune' }) }, { userId: 'leo', movie: film(31, { title: 'Dune' }) },
+      { userId: 'ana', movie: film(32, { title: 'Up' }) },
+      { userId: 'leo', movie: film(33, { title: 'Heat' }) },
+    ],
+  }
+  const matches = groupMatches(group, state)
+  assert.deepEqual(matches.map(m => [m.movie.title, m.count, m.everyone]), [['Dune', 3, true], ['Up', 2, false]])
+  assert.deepEqual(friendsWhoWant(film(33), [group]), ['Leo'])
+  assert.deepEqual(friendsWhoWant(film(99), [group]), [])
 })

@@ -6,6 +6,7 @@ import { ScrollView, Text } from 'react-native';
 import { setRegion, useEngine } from '@/lib/engine';
 import { Group, Row, SectionFooter, SectionHeader, usePalette } from '@/lib/ui';
 import { REGIONS } from '../../../src/constants.js';
+import { t } from '@/lib/i18n';
 
 export default function RegionScreen() {
   const state = useEngine();
@@ -13,7 +14,7 @@ export default function RegionScreen() {
   const entries = Object.entries(REGIONS);
   return (
     <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
-      <SectionHeader>Where you watch</SectionHeader>
+      <SectionHeader>{t('Where you watch')}</SectionHeader>
       <Group>
         {entries.map(([code, name], i) => (
           <Row key={code} title={name} last={i === entries.length - 1}
@@ -21,7 +22,7 @@ export default function RegionScreen() {
             onPress={() => { setRegion(code); router.back(); }} />
         ))}
       </Group>
-      <SectionFooter>Where-to-watch results and streaming badges use this country.</SectionFooter>
+      <SectionFooter>{t('Where-to-watch results and streaming badges use this country.')}</SectionFooter>
     </ScrollView>
   );
 }

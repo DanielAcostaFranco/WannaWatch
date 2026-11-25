@@ -1,23 +1,33 @@
 /* App state for the Expo app. Reuses the web app's pure logic from ../src so both apps rank,
    store and sync movies the same way. Screens subscribe with useEngine(). */
 import Constants from 'expo-constants';
+import * as ExpoLinking from 'expo-linking';
+import { getLocales } from 'expo-localization';
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Linking, Platform } from 'react-native';
 
+import { detectLanguage, getLanguage, resolveLanguage, setLanguage, t } from './i18n';
+import { readCatalog } from './catalog-file';
 import { kv } from './storage';
+import { supabase, supabaseConfigured } from './supabase';
 
 // Shared web modules (plain JS).
 import { CALIBRATION_TARGET, MOODS } from '../../../src/constants.js';
 import { emptyModel } from '../../../src/model.js';
-import { availability, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, pickTonight, ratingSummary, serviceName, tasteScore, tasteSummary, tonightPicks } from '../../../src/recommendations.js';
+import { catalogReady, ensureTaste, loadCatalog, onboardingChoices, rankCatalog, refreshReleases, restoreReleases, tonightCandidates } from '../../../src/catalog.js';
+import { availability, friendsWhoWant, groupMatches, pickFromWatchlist, rankWatchlist, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, pickTonight, ratingSummary, serviceName, tasteScore, tasteSummary, tonightPicks } from '../../../src/recommendations.js';
 import {
-  applySwipe, clearSeen, defaultState, genreState, libraryEntry, loadState, persist, seenEntries,
-  setGenreState, setRating, setSeen, setStorage, setWatchlist, togglePref, toggleService, watchlistEntries,
+  answerWatchCheck, cacheAvailability, needsAvailability, withAvailability, applySwipe, clearSeen, defaultState, dueWatchCheck, startWatching, genreState, libraryEntry, loadState, persist, seenEntries,
+  setGenreState, setRating, setSeen, setStorage, setWatchlist, storage, togglePref, toggleService, watchlistEntries,
 } from '../../../src/store.js';
 import {
   discoverPage, discoveryLanes, movieDetails, searchMovies, searchPeople,
-  moodCandidates, setApiBase, snapshot, trending, verifyRatings, watchProviders,
+  moodCandidates, recentReleases, releaseSignals, setApiBase, snapshot, trending, verifyRatings, watchProviders,
 } from '../../../src/tmdb.js';
+import {
+  acceptInvite, cancelInvite, createGroup, declineInvite, fullSync, inviteToGroup, isEmail, leaveGroup, loadTogether,
+  myDisplayName, pushChange, pushProfile, setDisplayName, setSyncClient, setSyncUser, syncUser,
+} from '../../../src/sync.js';
 
 export type Movie = any;
 export type Action = 'want' | 'pass' | 'seen-like' | 'seen-dislike';
@@ -42,6 +52,10 @@ setApiBase(apiBase);
 setStorage(kv);
 
 let state: any = loadState();
+// Interface + movie-data language: the one picked in Profile, else the phone's.
+const deviceLocales = () => getLocales().map(locale => locale.languageTag);
+export const deviceLanguage = () => detectLanguage(deviceLocales());
+setLanguage(resolveLanguage(state.prefs.language, deviceLocales()), state.prefs.region);
 const known = new Map<string, Movie>();
 const catalogKeys = new Set<string>();
 const feed: any = { lanes: discoveryLanes(state.prefs, learnedFocus(state)), pages: {}, done: new Set(), loading: false, error: '', queue: [], idleSince: 0 };
@@ -71,7 +85,17 @@ export const findMovie = (id: number): Movie | null => known.get(`tmdb:${id}`) |
 
 // ---------------------------------------------------------------- deck
 
+// Same random draw until the next swipe, so re-ranking after details load doesn't reshuffle the deck.
+const swipeRandom = () => { let s = (state.decided.length + 1) * 2654435761 % 4294967296; return () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296); };
+
 function rankQueue() {
+  if (catalogReady()) {
+    // Main path: the whole catalog ranked by this person's taste model (smart exploration + variety).
+    const bonus = (movie: Movie) => { const full = known.get(movieKey(movie)); if (!full?.details) return 0; const where = availability(full, state.prefs); return where.mine ? 0.15 : where.free ? 0.08 : 0; };
+    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-8).map((key: string) => Number(key.split(':')[1])), bonus, random: swipeRandom() })
+      .map((movie: Movie) => remember(movie));
+    return;
+  }
   const currentId = state.current?.id;
   const candidates: Movie[] = [];
   for (const key of catalogKeys) {
@@ -107,13 +131,13 @@ export function deck() {
   }
   feed.queue = feed.queue.filter((movie: Movie) => !isExcluded(fresh(movie), state) && movie.id !== current?.id);
   const lanesLeft = feed.lanes.some((lane: any) => !feed.done.has(lane.id));
-  if (feed.queue.length < 6 && !feed.loading && !feed.error && lanesLeft && Date.now() - feed.idleSince > 5000) setTimeout(fetchMore, 0);
+  if (!catalogReady() && feed.queue.length < 6 && !feed.loading && !feed.error && lanesLeft && Date.now() - feed.idleSince > 5000) setTimeout(fetchMore, 0);
   const next = waiting ? null : feed.queue.map(fresh).find((movie: Movie) => !needsRatingCheck(movie, prefs)) || null;
   return {
     current: current as Movie | null,
     next: next as Movie | null,
-    loading: waiting || feed.loading || (!current && lanesLeft && !feed.error),
-    error: feed.error as string,
+    loading: catalogReady() ? waiting : waiting || feed.loading || (!current && lanesLeft && !feed.error),
+    error: (catalogReady() ? '' : feed.error) as string,
   };
 }
 
@@ -221,7 +245,9 @@ export function swipe(action: Action) {
   const movie = known.get(movieKey(state.current)) || state.current;
   if (!movie) return;
   pushUndo(action, movie);
-  applySwipe(state, movie, action);
+  const swiped = applySwipe(state, movie, action);
+  pushChange(swiped, state);
+  if (action === 'want') announceMatch(movie);
   if (state.onboarded) state.tips.swipes++;
   state.current = null;
   if (!state.onboarded) {
@@ -240,6 +266,7 @@ export function undo(): string | null {
   if (!last) return null;
   state = last.state;
   save();
+  pushChange({ type: 'restore', movie: last.movie }, state);
   feed.queue = [];
   rankQueue();
   emit();
@@ -248,8 +275,11 @@ export function undo(): string | null {
 
 function change(label: string, movie: Movie, mutate: () => unknown) {
   pushUndo(label, movie);
-  if (!mutate()) { undoStack.pop(); return; }
+  const result: any = mutate();
+  if (!result) { undoStack.pop(); return; }
   save();
+  pushChange(result, state);
+  if (result.type === 'watchlist-add') announceMatch(movie);
   rankQueue();
   emit();
 }
@@ -322,6 +352,7 @@ export function togglePerson(person: { id: number; name: string; role: string })
 
 export function setRegion(region: string) {
   state.prefs.region = region;
+  setLanguage(getLanguage(), region);
   prefsChanged();
 }
 
@@ -334,8 +365,22 @@ export function setMaxRating(value: string | null) {
 
 function prefsChanged(clearCatalog = false) {
   save();
+  pushProfile(state); // keep settings in sync when signed in
   resetFeed(clearCatalog);
   emit();
+}
+
+// null = follow the phone's language. Titles and summaries come back from TMDB in the new language.
+export function setLanguagePref(code: string | null) {
+  if (code === state.prefs.language) return;
+  state.prefs.language = code;
+  setLanguage(resolveLanguage(code, deviceLocales()), state.prefs.region);
+  known.clear();
+  providerCache = null;
+  resetFeed(true);
+  save();
+  emit();
+  fetchMore();
 }
 
 export function resetTaste() {
@@ -403,6 +448,12 @@ export function rememberTonightOptions(options: TonightOptions) {
 
 // Three picks you can start right now. Loads details for the most promising candidates first.
 export async function computeTonight(options: TonightOptions): Promise<TonightPick[]> {
+  if (catalogReady()) {
+    // Main path: the taste model over the whole catalog (and your watchlist), already filtered by length/mood/company.
+    const { movies, scores, watchlist } = tonightCandidates(state, options);
+    const detailed = await Promise.all(movies.map((movie: Movie) => ensureDetails(remember(movie)).catch(() => null)));
+    return tonightPicks(detailed.filter(Boolean), state, { ...options, scores, watchlist });
+  }
   if (catalogKeys.size < 30) await fetchMore();
   let pool = [...catalogKeys].map(key => known.get(key)).filter(Boolean);
   if (options.mood) pool = pool.concat((await moodCandidates(state.prefs, (MOODS as any)[options.mood].genres)).map(remember));
@@ -448,3 +499,236 @@ export function setServiceOption(key: 'includeFree' | 'servicesOnly', on: boolea
 
 export const whereToWatchFor = (movie: Movie) => availability(movie, state.prefs) as { mine: any; free: any };
 export const shortServiceName = (name: string) => serviceName(name) as string;
+
+// ---------------------------------------------------------------- "How was it?"
+
+// Opens a streaming link and remembers it, so a few hours later Discover can ask how the movie was.
+export function watchOn(movie: Movie, url: string) {
+  if (movie?.id) { startWatching(state, movie); save(); }
+  Linking.openURL(url);
+}
+export type WatchCheck = { key: string; movie: Movie; at: number };
+export const watchCheck = (): WatchCheck | null => dueWatchCheck(state);
+export function answerCheck(movie: Movie, answer: number | 'not-yet' | 'later') {
+  const changed = answerWatchCheck(state, findMovie(movie.id) || movie, answer);
+  save();
+  if (changed) rankQueue();
+  emit();
+}
+// Coming back to the app (e.g. after the movie) re-checks whether it's time to ask.
+AppState.addEventListener('change', status => { if (status === 'active') emit(); });
+
+// ---------------------------------------------------------------- Watchlist: watch now + pick for me
+
+export type RankedWatch = { movie: Movie; where: { mine: any; free: any }; elsewhere: any; tier: number };
+const withWhere = (movie: Movie) => withAvailability(state, findMovie(movie.id) || movie);
+export const rankedWatchlist = (): RankedWatch[] => rankWatchlist(watchlistEntries(state).map((entry: any) => withWhere(entry.movie)), state);
+
+// Fetches where each watchlist movie streams (cached a day), then re-sorts the list once.
+let availabilityLoading = false;
+export async function loadWatchlistAvailability() {
+  if (availabilityLoading) return;
+  const missing = watchlistEntries(state).map((entry: any) => entry.movie).filter((movie: Movie) => needsAvailability(state, findMovie(movie.id) || movie));
+  if (!missing.length) return;
+  availabilityLoading = true;
+  try {
+    for (let i = 0; i < missing.length; i += 6) {
+      const batch = await Promise.all(missing.slice(i, i + 6).map((movie: Movie) => ensureDetails(movie).catch(() => null)));
+      for (const full of batch) if (full) cacheAvailability(state, full);
+    }
+    save();
+  } finally { availabilityLoading = false; }
+  emit();
+}
+
+// The best watchlist movie to watch right now, skipping ones already offered.
+export function pickWatchlistMovie(skipIds: number[] = []): Movie | null {
+  const movies = watchlistEntries(state).map((entry: any) => withWhere(entry.movie));
+  const pick = pickFromWatchlist(movies, state, skipIds) || pickFromWatchlist(movies, state, skipIds.slice(-1));
+  return pick?.movie || null;
+}
+
+// ---------------------------------------------------------------- account + Watch Together
+
+export type Account = { email: string; name: string } | null;
+export type GroupMember = { id: string; name: string; email: string; me: boolean };
+export type Group = { id: string; name: string; mine: boolean; members: GroupMember[]; pending: { id: string; email: string }[]; watchlists: { userId: string; movie: Movie }[] };
+export type Match = { key: string; movie: Movie; people: string[]; count: number; total: number; everyone: boolean };
+export type Invite = { id: string; groupId: string; groupName: string };
+
+const together = { groups: [] as Group[], invites: [] as Invite[], loading: false, error: '', loaded: false };
+let account: Account = null;
+let banner: { id: number; title: string; body: string; movieId?: number } | null = null;
+
+export const accountsEnabled = supabaseConfigured;
+export const currentAccount = () => account;
+export const togetherState = () => together;
+export const currentBanner = () => banner;
+export function dismissBanner() { banner = null; emit(); }
+function showBanner(title: string, body: string, movieId?: number) {
+  const id = Date.now();
+  banner = { id, title, body, movieId };
+  emit();
+  setTimeout(() => { if (banner?.id === id) { banner = null; emit(); } }, 5000);
+}
+
+// "It's a match!" right when you save something a friend also wants.
+function announceMatch(movie: Movie) {
+  const people = friendsWhoWant(movie, together.groups) as string[];
+  if (!people.length) return;
+  // The banner already told them, so these matches don't also count as new on the Together tab.
+  state.seenMatches = [...new Set([...(state.seenMatches || []), ...together.groups.map(group => `${group.id}:${movie.id}`)])].slice(-500);
+  save();
+  const names = people.length > 2 ? `${people.slice(0, 2).join(', ')} +${people.length - 2}` : people.join(' & ');
+  showBanner(t('It’s a match!'), people.length === 1 ? t('{name} also wants to watch {title}', { name: names, title: movie.title }) : t('{names} also want to watch {title}', { names, title: movie.title }), movie.id);
+}
+
+// Matches you haven't looked at yet (for the Together tab badge).
+export function matchesFor(group: Group): Match[] { return groupMatches(group, state); }
+export function newMatchCount(): number {
+  const seen = new Set<string>(state.seenMatches || []);
+  return together.groups.reduce((sum, group) => sum + matchesFor(group).filter(match => !seen.has(match.key)).length, 0) + together.invites.length;
+}
+export function markMatchesSeen() {
+  const keys = new Set<string>(state.seenMatches || []);
+  const before = keys.size;
+  for (const group of together.groups) for (const match of matchesFor(group)) keys.add(match.key);
+  if (keys.size === before) return;
+  state.seenMatches = [...keys].slice(-500);
+  save();
+  emit();
+}
+
+export async function refreshTogether() {
+  if (!supabase || !account || together.loading) return;
+  together.loading = true;
+  emit();
+  try {
+    const data = await loadTogether();
+    together.groups = data.groups;
+    together.invites = data.invites;
+    together.error = '';
+    together.loaded = true;
+  } catch (error: any) {
+    together.error = error?.message || t('Couldn’t load your groups.');
+  } finally {
+    together.loading = false;
+    emit();
+  }
+}
+
+async function onSignedIn(user: any) {
+  setSyncUser(user);
+  account = { email: user.email || '', name: '' };
+  emit();
+  try {
+    if (await fullSync(state)) { save(); rankQueue(); }
+    account = { email: user.email || '', name: await myDisplayName() };
+  } catch (error) { console.warn('[sync]', error); }
+  emit();
+  refreshTogether();
+}
+
+if (supabase) {
+  setSyncClient(supabase);
+  supabase.auth.getSession().then(({ data }) => { if (data.session?.user) onSignedIn(data.session.user); });
+  supabase.auth.onAuthStateChange((event, session) => {
+    const user = session?.user || null;
+    if (event === 'SIGNED_IN' && user && user.id !== syncUser()?.id) onSignedIn(user);
+    if (event === 'SIGNED_OUT') { setSyncUser(null); account = null; together.groups = []; together.invites = []; together.loaded = false; emit(); }
+  });
+  // Sign-in link from the email: Supabase sends the session back in the link's #fragment.
+  const fromLink = async (url: string | null) => {
+    const hash = url?.split('#')[1];
+    if (!hash) return;
+    const params = new URLSearchParams(hash);
+    const access_token = params.get('access_token');
+    const refresh_token = params.get('refresh_token');
+    if (!access_token || !refresh_token) return;
+    const { error } = await supabase!.auth.setSession({ access_token, refresh_token });
+    if (error) console.warn('[auth] link', error.message);
+  };
+  ExpoLinking.getInitialURL().then(fromLink);
+  ExpoLinking.addEventListener('url', event => { fromLink(event.url); });
+  // Coming back to the app: pick up friends' new saves.
+  AppState.addEventListener('change', status => { if (status === 'active' && account) refreshTogether(); });
+}
+
+// Sign in with a 6-digit code sent by email (works in Expo Go, no links or redirects needed).
+export async function sendSignInCode(email: string) {
+  if (!supabase) throw new Error(t('Accounts aren’t set up for this app yet.'));
+  if (!isEmail(email)) throw new Error(t('Enter a valid email address.'));
+  // The email has a code (with custom SMTP) or a link; the link opens the app back on the sign-in screen.
+  const { error } = await supabase.auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: true, emailRedirectTo: ExpoLinking.createURL('signin') } });
+  if (error) throw error;
+}
+
+export async function verifySignInCode(email: string, code: string) {
+  if (!supabase) return;
+  const { data, error } = await supabase.auth.verifyOtp({ email: email.trim().toLowerCase(), token: code.replace(/\D/g, ''), type: 'email' });
+  if (error) throw error;
+  if (data.user) await onSignedIn(data.user);
+}
+
+export async function signOutAccount() {
+  await supabase?.auth.signOut();
+  setSyncUser(null);
+  account = null;
+  together.groups = [];
+  together.invites = [];
+  together.loaded = false;
+  emit();
+}
+
+export async function saveDisplayName(name: string) {
+  await setDisplayName(name);
+  if (account) account = { ...account, name: name.trim() };
+  emit();
+  refreshTogether();
+}
+
+export async function newGroup(name: string, emails: string[]) {
+  const id = await createGroup(name);
+  for (const email of emails) await inviteToGroup(id, email);
+  await refreshTogether();
+  return id as string;
+}
+export async function inviteFriend(groupId: string, email: string) { await inviteToGroup(groupId, email); await refreshTogether(); }
+export async function acceptGroupInvite(id: string) { await acceptInvite(id); await refreshTogether(); }
+export async function declineGroupInvite(id: string) { await declineInvite(id); await refreshTogether(); }
+export async function cancelGroupInvite(id: string) { await cancelInvite(id); await refreshTogether(); }
+export async function leaveWatchGroup(id: string) { await leaveGroup(id); await refreshTogether(); }
+export const validEmail = (email: string) => isEmail(email) as boolean;
+export const pushPrefs = () => pushProfile(state);
+
+// ---------------------------------------------------------------- taste-vector catalog
+
+// Downloaded from the dev server / deployment (public/catalog). Until it arrives, Discover uses TMDB lanes.
+loadCatalog(apiBase, readCatalog).then(() => {
+  restoreReleases(storage);
+  ensureTaste(state);
+  save();
+  feed.queue = [];
+  rankQueue();
+  emit();
+  // New releases since the catalog was built: checked about once a day, then ranked like everything else.
+  refreshReleases({ storage, region: state.prefs.region, list: recentReleases, signals: releaseSignals })
+    .then(added => { if (added) { feed.queue = []; rankQueue(); emit(); } })
+    .catch((error: any) => console.warn('[releases]', error?.message));
+}).catch((error: any) => console.warn('[catalog]', error?.message));
+
+// ---------------------------------------------------------------- first run: "pick movies you love"
+
+export const catalogLoaded = () => catalogReady();
+let choiceCache: Movie[] | null = null;
+// Well-known films that span very different tastes (stable while the screen is open).
+export function favoriteChoices(): Movie[] {
+  if (!catalogReady()) return [];
+  if (!choiceCache) choiceCache = onboardingChoices(36).map((movie: Movie) => remember(movie));
+  return choiceCache;
+}
+export const lovedMovies = (): Movie[] => Object.values(state.library).filter((entry: any) => entry.reaction === 'seen-like').map((entry: any) => entry.movie);
+export function toggleLoved(movie: Movie) {
+  if (entryFor(movie)?.reaction === 'seen-like') unmarkSeen(movie);
+  else markSeen(movie, 'seen-like');
+}

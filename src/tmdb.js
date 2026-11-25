@@ -1,4 +1,5 @@
 import { GENRES, GENRE_IDS } from './constants.js'
+import { getLanguage, tmdbLocale } from './i18n.js'
 
 export class TmdbError extends Error {
   constructor(status, message) { super(message); this.status = status }
@@ -11,7 +12,7 @@ let apiBase = ''
 export function setApiBase(base) { apiBase = (base || '').replace(/\/$/, ''); cache.clear() }
 
 async function get(path, params = {}) {
-  const query = new URLSearchParams({ path, language: 'en-US', ...params })
+  const query = new URLSearchParams({ path, language: tmdbLocale(), ...params })
   const url = `${apiBase}/api/tmdb?${query}`
   if (cache.has(url)) return cache.get(url)
   const request = fetch(url).then(async response => {
@@ -231,8 +232,10 @@ export async function verifyRatings(movies, prefs = {}, knownCert = () => undefi
 }
 
 export async function movieDetails(movie, region) {
-  const data = await get(`/movie/${movie.id}`, { append_to_response: 'videos,credits,reviews,watch/providers,release_dates' })
-  const videos = data.videos?.results || []
+  const lang = getLanguage()
+  const data = await get(`/movie/${movie.id}`, { append_to_response: 'videos,credits,reviews,watch/providers,release_dates', include_video_language: lang === 'en' ? 'en,null' : `${lang},en,null` })
+  // A trailer in the user's language if there is one, otherwise the original.
+  const videos = [...(data.videos?.results || [])].sort((a, b) => (b.iso_639_1 === lang) - (a.iso_639_1 === lang))
   const trailer = videos.find(video => video.site === 'YouTube' && video.type === 'Trailer' && video.official)
     || videos.find(video => video.site === 'YouTube' && video.type === 'Trailer')
     || videos.find(video => video.site === 'YouTube' && video.type === 'Teaser')
@@ -251,6 +254,32 @@ export async function movieDetails(movie, region) {
       review: review ? { author: review.author, text: review.content.replace(/\s+/g, ' ').trim(), rating: review.author_details?.rating || null } : null,
       providers: mapProviders(data, data['watch/providers']?.results?.[region]),
     },
+  }
+}
+
+// New films for the catalog between rebuilds: popular ones out in theaters lately, plus ones just released
+// for streaming/rent in this region. Feature films only (60+ minutes, no TV movies), like the catalog.
+const daysAgo = days => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10)
+export async function recentReleases(region = 'US', { pages = 2 } = {}) {
+  const base = { include_adult: 'false', sort_by: 'popularity.desc', 'with_runtime.gte': '60', without_genres: '10770', 'vote_count.gte': '5' }
+  const queries = [
+    { ...base, 'primary_release_date.gte': daysAgo(90), 'primary_release_date.lte': today() },
+    { ...base, region, 'release_date.gte': daysAgo(60), 'release_date.lte': today(), with_release_type: '4|5' },
+  ]
+  const lists = await Promise.all(queries.flatMap(params => Array.from({ length: pages }, (_, i) =>
+    get('/discover/movie', { ...params, page: String(i + 1) }).then(data => data.results || []).catch(() => []))))
+  const seen = new Set()
+  return lists.flat().filter(raw => !raw.adult && raw.poster_path && !seen.has(raw.id) && seen.add(raw.id)).map(mapMovie)
+}
+
+// What the catalog needs to place a new film: its runtime, US rating, and TMDB's "people also liked" list.
+export async function releaseSignals(id) {
+  const data = await get(`/movie/${id}`, { append_to_response: 'recommendations,release_dates' })
+  return {
+    movie: { ...mapMovie(data), runtime: data.runtime || 0 },
+    cert: usCertificationFrom(data.release_dates) || '',
+    tvMovie: (data.genres || []).some(genre => genre.id === 10770),
+    neighbors: (data.recommendations?.results || []).map(item => item.id),
   }
 }
 

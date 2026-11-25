@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 export const GENRES = {
   28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary',
   18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music',
@@ -32,7 +34,7 @@ export const ACTIONS = {
   'seen-dislike': { label: 'Not for Me', detail: 'Seen & disliked', icon: 'thumbsDown', tone: 'dislike' },
 }
 
-export const CALIBRATION_TARGET = 10
+export const CALIBRATION_TARGET = 6
 
 // Tonight's optional "refine" chips. Moods map to genres the picks should lean toward.
 export const MOODS = {
@@ -47,7 +49,7 @@ export const MOODS = {
 // Tonight's length slider, in minutes. The far right (LENGTH_ANY) means any length.
 export const TONIGHT_LENGTH = { min: 80, max: 180, step: 5 }
 export const LENGTH_ANY = 185
-export const formatLength = minutes => (minutes == null || minutes >= LENGTH_ANY ? 'Any length' : `Up to ${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}`)
+export const formatLength = minutes => (minutes == null || minutes >= LENGTH_ANY ? t('Any length') : t('Up to {time}', { time: `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` }))
 export const TONIGHT_COMPANY = {
   solo: { label: 'Just me' },
   couple: { label: 'Date night' },

@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { genreStatus, toggleHiddenGenre, useEngine } from '@/lib/engine';
 import { Chip, SectionFooter, SectionHeader, usePalette } from '@/lib/ui';
 import { GENRES, LIMITS } from '../../../src/constants.js';
+import { t } from '@/lib/i18n';
 
 export default function HiddenGenresScreen() {
   const state = useEngine();
@@ -12,13 +13,13 @@ export default function HiddenGenresScreen() {
   const hidden: string[] = state.prefs.excludedGenres;
   return (
     <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
-      <SectionHeader>{`Never show · ${hidden.length}/${LIMITS.excludedGenres}`}</SectionHeader>
+      <SectionHeader>{`${t('Never show')} · ${hidden.length}/${LIMITS.excludedGenres}`}</SectionHeader>
       <View style={styles.chips}>
         {Object.values(GENRES).sort().map(genre => (
           <Chip key={genre} label={genreStatus(genre) === 'favorite' ? `${genre} (favorite)` : genre} on={hidden.includes(genre)} onPress={() => toggleHiddenGenre(genre)} />
         ))}
       </View>
-      <SectionFooter>Movies with any of these genres won’t appear in Discover, Trending or Tonight.</SectionFooter>
+      <SectionFooter>{t('Movies with any of these genres won’t appear in Discover, Trending or Tonight.')}</SectionFooter>
     </ScrollView>
   );
 }

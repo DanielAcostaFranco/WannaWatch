@@ -1,20 +1,26 @@
+'use no memo'; // Re-renders when the language changes (engine state).
+
 import { TabList, TabSlot, TabTrigger, Tabs, type TabTriggerSlotProps } from 'expo-router/ui';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { useEngine } from '@/lib/engine';
 import { usePalette } from '@/lib/ui';
+import { t } from '@/lib/i18n';
 
 // Web preview only: a bottom tab bar that mimics the iOS one.
 export default function AppTabs() {
+  useEngine();
   const p = usePalette();
   return (
     <Tabs>
       <TabSlot style={{ flex: 1 }} />
       <TabList asChild>
         <View style={StyleSheet.flatten([styles.bar, { backgroundColor: p.elevated, borderTopColor: p.separator }])}>
-          <TabTrigger name="index" href="/" asChild><TabButton glyph="✦">Discover</TabButton></TabTrigger>
-          <TabTrigger name="search" href="/search" asChild><TabButton glyph="⌕">Search</TabButton></TabTrigger>
-          <TabTrigger name="watchlist" href="/watchlist" asChild><TabButton glyph="⌑">Watchlist</TabButton></TabTrigger>
-          <TabTrigger name="profile" href="/profile" asChild><TabButton glyph="◯">Profile</TabButton></TabTrigger>
+          <TabTrigger name="index" href="/" asChild><TabButton glyph="✦">{t('Discover')}</TabButton></TabTrigger>
+          <TabTrigger name="search" href="/search" asChild><TabButton glyph="⌕">{t('Search')}</TabButton></TabTrigger>
+          <TabTrigger name="watchlist" href="/watchlist" asChild><TabButton glyph="⌑">{t('Watchlist')}</TabButton></TabTrigger>
+          <TabTrigger name="together" href={"/together" as any} asChild><TabButton glyph="⚭">{t('Together')}</TabButton></TabTrigger>
+          <TabTrigger name="profile" href="/profile" asChild><TabButton glyph="◯">{t('Profile')}</TabButton></TabTrigger>
         </View>
       </TabList>
     </Tabs>

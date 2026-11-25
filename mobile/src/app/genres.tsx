@@ -5,6 +5,7 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { genreStatus, setGenreMode, toggleGenre, useEngine } from '@/lib/engine';
 import { Chip, SectionFooter, SectionHeader, Segmented, usePalette } from '@/lib/ui';
 import { GENRES, LIMITS } from '../../../src/constants.js';
+import { t } from '@/lib/i18n';
 
 export default function GenresScreen() {
   const state = useEngine();
@@ -14,7 +15,7 @@ export default function GenresScreen() {
   return (
     <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
       <Segmented options={[['prefer', 'Prefer These'], ['only', 'Only These']] as const} value={state.prefs.genreMode} onChange={setGenreMode} />
-      <SectionHeader>{`Favorites · ${selected.length}/${LIMITS.genres}`}</SectionHeader>
+      <SectionHeader>{`${t('Favorites')} · ${selected.length}/${LIMITS.genres}`}</SectionHeader>
       <View style={styles.chips}>
         {Object.values(GENRES).sort().map(genre => (
           <Chip key={genre} label={genreStatus(genre) === 'hidden' ? `${genre} (hidden)` : genre} on={selected.includes(genre)} onPress={() => toggleGenre(genre)} />

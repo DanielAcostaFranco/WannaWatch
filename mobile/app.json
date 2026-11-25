@@ -8,7 +8,12 @@
     "scheme": "wannawatch",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/images/wannawatch-mark.png"
+      "icon": "./assets/images/icon-ios.png",
+      "bundleIdentifier": "com.danielacostafranco.wannawatch",
+      "supportsTablet": false,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -20,7 +25,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/images/wannawatch-mark.png"
     },
     "plugins": [
@@ -33,7 +38,8 @@
           "imageWidth": 120
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true,

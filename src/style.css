@@ -171,7 +171,7 @@ button.row:active, a.row:active { background: var(--cell-pressed); }
 .row-nav { --sep-inset: 58px; }
 .row-icon { width: 30px; height: 30px; border-radius: 7px; display: grid; place-items: center; color: #fff; font-size: 19px; flex: none; }
 .tone-purple { background: var(--purple); } .tone-orange { background: var(--orange); } .tone-blue { background: var(--blue); }
-.tone-green { background: var(--green); } .tone-gray { background: var(--gray); } .tone-red { background: var(--tint); }
+.tone-green { background: var(--green); } .tone-indigo { background: var(--indigo); } .tone-gray { background: var(--gray); } .tone-red { background: var(--tint); }
 .row-remove { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: var(--label-2); background: var(--fill-2); font-size: 15px; }
 .row-remove .icon { stroke-width: 2.6; }
 .row-link .row-accessory { color: var(--tint); font-size: 18px; }
@@ -618,6 +618,25 @@ button.stat:active { background: var(--cell-pressed); }
 .tip-close .icon { stroke-width: 2.8; }
 .tip-inline { margin: 0 16px 16px; animation: tip-in .35s var(--ease-ios); }
 .sheet-tip { margin-top: 22px; }
+.pick-for-me {
+  display: flex; align-items: center; gap: 12px; width: calc(100% - 32px); margin: 0 16px 18px; padding: 12px 14px;
+  border-radius: 12px; background: var(--cell); color: var(--label); text-align: left;
+}
+.pick-for-me:active { background: var(--fill-2); }
+.pick-icon { flex: none; width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; background: var(--tint); color: #fff; font-size: 19px; }
+.watch-check {
+  position: relative; display: flex; align-items: center; gap: 12px; margin: 6px 16px 0;
+  padding: 10px 40px 10px 10px; border-radius: 14px; background: var(--cell); color: var(--label);
+  animation: tip-in .35s var(--ease-ios); transition: opacity .2s, transform .2s var(--ease-ios);
+}
+.watch-check.tip-leaving { opacity: 0; transform: scale(.96); }
+.watch-check-poster { flex: none; width: 44px; height: 66px; border-radius: 6px; object-fit: cover; background: var(--fill-2); }
+.watch-check-body { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.watch-check-body strong { font-size: 15px; font-weight: 600; letter-spacing: -.25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.watch-check .stars { margin-left: -5px; }
+.watch-check .star { width: 32px; height: 30px; font-size: 22px; }
+.watch-check .star:hover, .watch-check .stars:has(.star:hover) .star:not(.star:hover ~ .star) { color: var(--orange); }
+.watch-check .link-btn { font-size: 13px; padding: 0; }
 .sheet-tip .tip-inline { margin: 0; }
 .tip-popover {
   position: absolute; z-index: 6; top: 2px; right: 16px; left: 16px; max-width: 360px; margin-left: auto;
@@ -687,3 +706,14 @@ input[type="range"][data-tonight-length]::-webkit-slider-thumb {
   box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 1px 1px rgba(0,0,0,.16), 0 0 0 .5px rgba(0,0,0,.04);
 }
 input[type="range"][data-tonight-length]::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15); }
+
+/* ============================================================ onboarding: pick movies you love */
+.love-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; padding: 4px 20px 24px; }
+.love-tile { display: flex; flex-direction: column; gap: 4px; text-align: left; color: var(--label-2); }
+.love-poster { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--fill-2); outline: 3px solid transparent; outline-offset: -3px; transition: transform .15s var(--ease-ios), outline-color .15s; }
+.love-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.love-tile:active .love-poster { transform: scale(.96); }
+.love-tile.on .love-poster { outline-color: var(--tint); }
+.love-heart { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--tint); color: #fff; font-size: 14px; }
+.love-title { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.favorites-step .onboard-footer { position: sticky; bottom: 0; background: var(--bg); }

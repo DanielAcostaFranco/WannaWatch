@@ -8,6 +8,7 @@ import { findPeople, togglePerson, useEngine } from '@/lib/engine';
 import { Group, Row, SectionFooter, SectionHeader, usePalette } from '@/lib/ui';
 import { LIMITS } from '../../../src/constants.js';
 import { imageUrl } from '../../../src/tmdb.js';
+import { t } from '@/lib/i18n';
 
 export default function PeopleScreen() {
   const state = useEngine();
@@ -34,7 +35,7 @@ export default function PeopleScreen() {
     <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
       <View style={[styles.field, { backgroundColor: p.fill }]}>
         <Text style={{ color: p.label2 }}>⌕</Text>
-        <TextInput value={query} onChangeText={setQuery} placeholder="Search actors or directors" placeholderTextColor={p.label2} style={[styles.input, { color: p.label }]} autoCorrect={false} clearButtonMode="while-editing" />
+        <TextInput value={query} onChangeText={setQuery} placeholder={t('Search actors or directors')} placeholderTextColor={p.label2} style={[styles.input, { color: p.label }]} autoCorrect={false} clearButtonMode="while-editing" />
       </View>
       {loading ? <ActivityIndicator style={{ marginTop: 16 }} /> : null}
       {results ? (
@@ -47,17 +48,17 @@ export default function PeopleScreen() {
                 onPress={() => togglePerson({ id: person.id, name: person.name, role: person.role })} />
             ))}
           </Group>
-        ) : <SectionFooter>No actors or directors found.</SectionFooter>
+        ) : <SectionFooter>{t('No actors or directors found.')}</SectionFooter>
       ) : null}
 
-      <SectionHeader>{`Your favorites · ${people.length}/${LIMITS.people}`}</SectionHeader>
+      <SectionHeader>{`${t('Your Favorites')} · ${people.length}/${LIMITS.people}`}</SectionHeader>
       <Group>
         {people.length ? people.map((person, i) => (
           <Row key={person.id ?? person.name} title={person.name} subtitle={person.role} last={i === people.length - 1}
-            right={<Pressable onPress={() => togglePerson(person)} hitSlop={8} accessibilityLabel={`Remove ${person.name}`}><Text style={{ color: p.red, fontSize: 15 }}>Remove</Text></Pressable>} />
-        )) : <Row title="Search above to add people whose movies you love." titleStyle={{ fontSize: 14, color: p.label2 }} last />}
+            right={<Pressable onPress={() => togglePerson(person)} hitSlop={8} accessibilityLabel={t('Remove {name}', { name: person.name })}><Text style={{ color: p.red, fontSize: 15 }}>{t('Remove')}</Text></Pressable>} />
+        )) : <Row title={t('Search above to add people whose movies you love.')} titleStyle={{ fontSize: 14, color: p.label2 }} last />}
       </Group>
-      <SectionFooter>Discover mixes in more films with these people.</SectionFooter>
+      <SectionFooter>{t('Discover mixes in more films with these people.')}</SectionFooter>
     </ScrollView>
   );
 }

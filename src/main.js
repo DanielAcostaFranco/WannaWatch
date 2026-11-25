@@ -1,18 +1,20 @@
 import './style.css'
 import { CALIBRATION_TARGET, formatLength, LENGTH_ANY, MAX_RATINGS, MOODS } from './constants.js'
 import { html } from './lib/html.js'
+import { getLanguage, resolveLanguage, setLanguage, t } from './i18n.js'
 import { icon } from './lib/icons.js'
 import { emptyModel } from './model.js'
-import { defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, tasteScore, tonightPicks } from './recommendations.js'
+import { catalogMovie, catalogReady, ensureTaste, loadCatalog, rankCatalog, refreshReleases, restoreReleases, tonightCandidates } from './catalog.js'
+import { availability, pickFromWatchlist, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, tasteScore, tonightPicks } from './recommendations.js'
 import {
   applySwipe, clearSeen, clearStorage, defaultState, dismissTip, genreState, libraryEntry, setGenreState, loadState, persist,
-  resetTips, setRating, setSeen, setWatchlist, togglePref, toggleService,
+  resetTips, setRating, setSeen, setWatchlist, togglePref, toggleService, answerWatchCheck, startWatching, cacheAvailability, needsAvailability, watchlistEntries, withAvailability, storage,
 } from './store.js'
 import {
   currentUser, fullSync, isSupabaseConfigured, pushChange, pushProfile, signInWithEmail,
   signInWithGoogle, signOut, watchAuth,
 } from './supabase.js'
-import { discoverPage, discoveryLanes, moodCandidates, movieById, movieDetails, searchMovies, searchPeople, snapshot, trending, verifyRatings, watchProviders } from './tmdb.js'
+import { discoverPage, discoveryLanes, moodCandidates, movieById, movieDetails, recentReleases, releaseSignals, searchMovies, searchPeople, snapshot, trending, verifyRatings, watchProviders } from './tmdb.js'
 import { discoverScreen, ghostContent } from './views/discover.js'
 import { libraryScreen, searchResults, searchScreen } from './views/lists.js'
 import { onboardingScreen } from './views/onboarding.js'
@@ -23,6 +25,9 @@ import { lengthPercent, tonightSheet } from './views/tonight.js'
 // ---------------------------------------------------------------- state
 
 let state = loadState()
+// Interface + movie-data language: the one picked in Profile, else the browser's.
+setLanguage(resolveLanguage(state.prefs.language, navigator.languages || [navigator.language]), state.prefs.region)
+document.documentElement.lang = getLanguage()
 const appRoot = document.querySelector('#app')
 const sheetRoot = document.querySelector('#sheet')
 const toastRoot = document.querySelector('#toast')
@@ -50,7 +55,7 @@ let drag = null
 let mode = null
 
 const save = () => persist(state)
-const ctx = () => ({ state, ui, deck: deckState(), user: currentUser(), supabaseEnabled: isSupabaseConfigured })
+const ctx = () => ({ state, ui, deck: deckState(), user: currentUser(), supabaseEnabled: isSupabaseConfigured, withAvailability: movie => withAvailability(state, findMovie(movie.id) || movie) })
 
 function remember(movie) {
   const key = movieKey(movie)
@@ -64,7 +69,17 @@ const findMovie = id => known.get(`tmdb:${id}`) || state.library[`tmdb:${id}`]?.
 
 // ---------------------------------------------------------------- catalog & deck
 
+// Same random draw until the next swipe, so re-ranking (e.g. after details load) doesn't reshuffle the deck.
+const swipeRandom = () => { let s = (state.decided.length + 1) * 2654435761 % 4294967296; return () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296) }
+
 function rankQueue() {
+  if (catalogReady()) {
+    // Main path: the whole catalog ranked by this person's taste model (with smart exploration and variety).
+    const bonus = movie => { const full = known.get(movieKey(movie)); if (!full?.details) return 0; const where = availability(full, state.prefs); return where.mine ? 0.15 : where.free ? 0.08 : 0 }
+    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-8).map(key => Number(key.split(':')[1])), bonus, random: swipeRandom() })
+      .map(movie => remember(movie))
+    return
+  }
   const currentId = state.current?.id
   const candidates = []
   for (const key of catalogKeys) {
@@ -99,12 +114,12 @@ function deckState() {
   }
   feed.queue = feed.queue.filter(movie => !isExcluded(fresh(movie), state) && movie.id !== current?.id)
   const canFetch = !feed.loading && !feed.error && Date.now() - feed.idleSince > 5000 && feed.lanes.some(lane => !feed.done.has(lane.id))
-  if (feed.queue.length < 6 && canFetch) queueMicrotask(fetchMore)
+  if (feed.queue.length < 6 && canFetch && !catalogReady()) queueMicrotask(fetchMore)
   const next = waiting ? null : feed.queue.map(fresh).find(movie => !needsRatingCheck(movie, prefs)) || null
   return {
     current,
     next,
-    status: feed.error ? 'error' : waiting || feed.loading || (!current && !feed.lanes.every(lane => feed.done.has(lane.id))) ? 'loading' : 'idle',
+    status: catalogReady() ? (waiting ? 'loading' : 'idle') : feed.error ? 'error' : waiting || feed.loading || (!current && !feed.lanes.every(lane => feed.done.has(lane.id))) ? 'loading' : 'idle',
     error: feed.error,
   }
 }
@@ -219,7 +234,7 @@ function mountShell() {
     <nav class="tabbar" aria-label="Main">
       <div class="sidebar-brand"><img src="/assets/wannawatch-mark.png" alt=""><span>WannaWatch</span></div>
       ${[['discover', 'sparkles', 'Discover'], ['search', 'search', 'Search'], ['library', 'bookmark', 'Watchlist'], ['profile', 'person', 'Profile']].map(([tab, glyph, label]) => html`
-        <button class="tab" data-action="tab" data-tab="${tab}" aria-label="${label}">${icon(glyph)}<span>${label}</span></button>`)}
+        <button class="tab" data-action="tab" data-tab="${tab}" aria-label="${t(label)}">${icon(glyph)}<span>${t(label)}</span></button>`)}
     </nav>
     <main class="screens">
       ${['discover', 'search', 'library', 'profile'].map(tab => html`<section class="screen screen-${tab}" data-screen="${tab}" hidden></section>`)}
@@ -253,6 +268,32 @@ function renderTab(tab) {
   }
   screen.innerHTML = String(tab === 'library' ? libraryScreen(context) : profileScreen(context))
   screen.scrollTop = scrollTop
+  if (tab === 'library' && ui.librarySegment === 'watchlist') loadWatchlistAvailability()
+}
+
+// Fetches where each watchlist movie streams (cached a day), then re-sorts the list once.
+let availabilityLoading = false
+async function loadWatchlistAvailability() {
+  if (availabilityLoading) return
+  const missing = watchlistEntries(state).map(entry => entry.movie).filter(movie => needsAvailability(state, findMovie(movie.id) || movie))
+  if (!missing.length) return
+  availabilityLoading = true
+  try {
+    for (let i = 0; i < missing.length; i += 6) {
+      const batch = await Promise.all(missing.slice(i, i + 6).map(movie => ensureDetails(movie).catch(() => null)))
+      for (const full of batch) if (full) cacheAvailability(state, full)
+    }
+    save()
+  } finally { availabilityLoading = false }
+  if (ui.tab === 'library') renderTab('library')
+}
+
+function pickFromMyWatchlist() {
+  const skip = ui.sheet?.watchlistPick ? [...(ui.sheet.skipped || []), ui.sheet.movie.id] : []
+  const movies = watchlistEntries(state).map(entry => withAvailability(state, findMovie(entry.movie.id) || entry.movie))
+  const pick = pickFromWatchlist(movies, state, skip) || (skip.length ? pickFromWatchlist(movies, state) : null)
+  if (!pick) return
+  openMovie(pick.movie, { watchlistPick: true, skipped: skip.length >= movies.length - 1 ? [] : skip })
 }
 
 function renderTabs() {
@@ -355,7 +396,7 @@ function closeSheet() {
 let toastTimer = null
 function toast(message, { undo = false, glyph = 'check' } = {}) {
   clearTimeout(toastTimer)
-  toastRoot.innerHTML = String(html`<div class="toast" role="status">${icon(glyph)}<span>${message}</span>${undo ? html`<button data-action="undo">Undo</button>` : ''}</div>`)
+  toastRoot.innerHTML = String(html`<div class="toast" role="status">${icon(glyph)}<span>${t(message)}</span>${undo ? html`<button data-action="undo">${t('Undo')}</button>` : ''}</div>`)
   toastRoot.classList.add('show')
   toastTimer = setTimeout(() => toastRoot.classList.remove('show'), undo ? 4000 : 2400)
 }
@@ -382,7 +423,7 @@ function undo() {
   rankQueue()
   toastRoot.classList.remove('show')
   rerenderAll()
-  toast(`Undid ${last.label}`, { glyph: 'undo' })
+  toast('Undone', { glyph: 'undo' })
 }
 
 const swipeToast = { want: 'Added to Watchlist', 'seen-like': 'Marked as loved', 'seen-dislike': 'Marked as not for you', pass: '' }
@@ -503,6 +544,25 @@ function filterByRating(movies) {
 }
 
 let searchTimer = null
+// Onboarding "pick movies you love" search: re-renders only the grid so the input keeps focus.
+let favoriteTimer = null
+function scheduleFavoriteSearch(query) {
+  ui.favorites = { query, results: null }
+  clearTimeout(favoriteTimer)
+  const rerender = () => {
+    const grid = appRoot.querySelector('[data-love-grid]')
+    if (!grid) return
+    const fresh = document.createElement('div')
+    fresh.innerHTML = String(onboardingScreen(ctx()))
+    grid.replaceWith(fresh.querySelector('[data-love-grid]'))
+  }
+  if (query.trim().length < 2) { rerender(); return }
+  favoriteTimer = setTimeout(async () => {
+    try { ui.favorites.results = (await searchMovies(query)).slice(0, 18).map(remember) } catch { ui.favorites.results = [] }
+    if (ui.favorites.query === query) rerender()
+  }, 300)
+}
+
 function scheduleSearch(query) {
   ui.search.query = query
   clearTimeout(searchTimer)
@@ -569,8 +629,18 @@ async function computeTonight() {
   sheet.error = ''
   renderSheet()
   try {
-    if (catalogKeys.size < 30) await fetchMore()
     const options = sheet.options
+    if (catalogReady()) {
+      // Main path: the taste model over the whole catalog (and your watchlist), already filtered by length/mood/company.
+      const { movies, scores, watchlist } = tonightCandidates(state, options)
+      const detailed = await Promise.all(movies.map(movie => ensureDetails(remember(movie)).catch(() => null)))
+      if (stale()) return
+      sheet.picks = tonightPicks(detailed.filter(Boolean), state, { ...options, scores, watchlist })
+      sheet.loading = false
+      if (ui.sheet === sheet) renderSheet()
+      return
+    }
+    if (catalogKeys.size < 30) await fetchMore()
     let pool = [...catalogKeys].map(key => known.get(key)).filter(Boolean)
     if (options.mood) pool = pool.concat((await moodCandidates(state.prefs, MOODS[options.mood].genres)).map(remember))
     const unique = [...new Map(pool.map(movie => [movie.id, known.get(movieKey(movie)) || movie])).values()]
@@ -701,6 +771,26 @@ const actions = {
     render()
     toast('Tips will show again', { glyph: 'info' })
   },
+  'watchlist-pick'() { pickFromMyWatchlist() },
+  'watch-start'(el) {
+    const movie = el.dataset.id ? findMovie(Number(el.dataset.id)) : ui.sheet?.movie
+    if (!movie) return
+    startWatching(state, movie)
+    save()
+  },
+  'watch-check'(el) {
+    const id = Number(el.dataset.id)
+    const check = state.watchChecks.find(item => item.movie.id === id)
+    if (!check) return
+    const raw = el.dataset.answer
+    const answer = /^[1-5]$/.test(raw) ? Number(raw) : raw
+    const change = answerWatchCheck(state, findMovie(id) || check.movie, answer)
+    commit(change)
+    if (change) { rankQueue(); toast(answer >= 4 ? 'Glad you liked it' : 'Thanks, noted', { glyph: 'starFill' }) }
+    const card = appRoot.querySelector('[data-watch-check]')
+    card?.classList.add('tip-leaving')
+    setTimeout(() => { if (ui.tab === 'discover') renderTab('discover') }, 200)
+  },
   'dismiss-tutorial'() { state.tutorialSeen = true; save(); appRoot.querySelector('.tutorial')?.remove() },
   'retry-catalog'() {
     feed.error = ''
@@ -766,8 +856,17 @@ const actions = {
     render()
   },
   'pref-person-remove'(el) { state.prefs.people = state.prefs.people.filter(person => person.name !== el.dataset.name); prefsChanged(); render() },
+  'pref-language'(el) {
+    const value = el.dataset.value || null
+    if (value === state.prefs.language) return
+    state.prefs.language = value
+    save()
+    // Titles, overviews and every label change: a fresh start is simplest.
+    location.reload()
+  },
   'pref-region'(el) {
     state.prefs.region = el.dataset.value
+    setLanguage(getLanguage(), state.prefs.region)
     prefsChanged()
     render()
     hydrateDeck(deckState())
@@ -784,10 +883,18 @@ const actions = {
     render()
     window.scrollTo(0, 0)
   },
+  'love-toggle'(el) {
+    const id = Number(el.dataset.id)
+    const movie = findMovie(id) || catalogMovie(id) || (ui.favorites?.results || []).find(item => item.id === id)
+    if (!movie) return
+    const loved = libraryEntry(state, movie)?.reaction === 'seen-like'
+    commit(loved ? clearSeen(state, movie) : setSeen(state, remember(movie), 'seen-like'))
+    render()
+  },
   'onboard-back'() { state.onboardingStep = 'people'; save(); render() },
   'finish-onboarding'() { finishOnboarding(); save(); render() },
   retrain() {
-    if (!confirm('Reset your taste profile? Your watchlist and ratings stay, and movies you passed on can show up again.')) return
+    if (!confirm(t('Reset your taste profile? Your watchlist and ratings stay, and movies you passed on can show up again.'))) return
     state.genreWeights = {}
     state.model = emptyModel()
     state.decided = Object.keys(state.library)
@@ -802,7 +909,7 @@ const actions = {
     toast('Taste profile reset')
   },
   erase() {
-    if (!confirm('Erase all WannaWatch data on this device? This removes your watchlist, ratings and preferences and can’t be undone.')) return
+    if (!confirm(t('Erase all WannaWatch data on this device? This removes your watchlist, ratings and preferences and can’t be undone.'))) return
     clearStorage()
     state = defaultState()
     ui.undo = []
@@ -828,8 +935,8 @@ document.addEventListener('click', event => {
   if (!target || target.disabled) return
   const handler = actions[target.dataset.action]
   if (!handler) return
-  if (target.tagName === 'A') return
-  event.preventDefault()
+  // Links still open normally; their handler only records what happened.
+  if (target.tagName !== 'A') event.preventDefault()
   handler(target)
 })
 
@@ -837,6 +944,8 @@ document.addEventListener('input', event => {
   if (event.target.matches('[data-search]')) {
     appRoot.querySelector('.search-clear')?.toggleAttribute('hidden', !event.target.value)
     scheduleSearch(event.target.value)
+  } else if (event.target.matches('[data-fav-search]')) {
+    scheduleFavoriteSearch(event.target.value)
   } else if (event.target.matches('[data-people-search]')) {
     schedulePeopleSearch(event.target.value)
   } else if (event.target.matches('[data-tonight-length]')) {
@@ -980,6 +1089,21 @@ sheetRoot.addEventListener('pointercancel', endSheetDrag)
 // ---------------------------------------------------------------- boot
 
 render()
+
+// Taste-vector catalog: once it's here, Discover ranks the whole catalog with the personal taste model.
+loadCatalog('').then(() => {
+  restoreReleases(storage)
+  ensureTaste(state)
+  save()
+  feed.queue = []
+  rankQueue()
+  if (!state.onboarded) render()
+  else renderDeckViews()
+  // New releases since the catalog was built: checked about once a day, then ranked like everything else.
+  refreshReleases({ storage, region: state.prefs.region, list: recentReleases, signals: releaseSignals })
+    .then(added => { if (added) { feed.queue = []; rankQueue() } })
+    .catch(error => console.warn('[releases]', error.message))
+}).catch(error => console.warn('[catalog]', error.message))
 fetchMore()
 if (state.legacySavedTitles.length || state.prefs.people.some(person => !person.id) || Object.values(state.library).some(entry => !entry.movie?.title)) hydrateLegacy()
 

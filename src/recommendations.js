@@ -1,4 +1,5 @@
 import { LENGTH_ANY, MOODS } from './constants.js'
+import { t } from './i18n.js'
 import { learnedTraits, predict } from './model.js'
 import { ratingAllowed } from './tmdb.js'
 
@@ -11,8 +12,11 @@ const clampWeight = value => Math.max(-5, Math.min(5, value))
 export function isExcluded(movie, state) {
   if (!movie || movie.adult || !movie.poster) return true
   const key = movieKey(movie)
-  return state.decided.includes(key) || Boolean(state.library[key]) || !passesGenreFilters(movie, state.prefs) || passesRatingFilter(movie, state.prefs) === false || passesServiceFilter(movie, state.prefs) === false
+  return state.decided.includes(key) || Boolean(state.library[key]) || blockedByFilters(movie, state.prefs)
 }
+
+// Hidden genres, content rating and "only my services": the filters every list respects.
+export const blockedByFilters = (movie, prefs) => !passesGenreFilters(movie, prefs) || passesRatingFilter(movie, prefs) === false || passesServiceFilter(movie, prefs) === false
 
 // Where this movie streams for *me*: on one of my services, or free (with ads) if I count free ones.
 export function availability(movie, prefs = {}) {
@@ -141,8 +145,8 @@ export function ratingDelta(previous, next) {
 
 // "Up to PG-13", "PG-13 only", or "Any rating".
 export function ratingSummary(prefs = {}) {
-  if (!prefs.maxRating) return 'Any rating'
-  return prefs.ratingMode === 'only' ? `${prefs.maxRating} only` : `Up to ${prefs.maxRating}`
+  if (!prefs.maxRating) return t('Any rating')
+  return prefs.ratingMode === 'only' ? t('{rating} only', { rating: prefs.maxRating }) : t('Up to {rating}', { rating: prefs.maxRating })
 }
 
 // Plain-language summary of what the profile has learned, for the Profile screen.
@@ -151,10 +155,10 @@ export function tasteSummary(state) {
   const lovedGenres = byWeight.filter(([, w]) => w >= 2).map(([g]) => g).slice(0, 3)
   const avoidedGenres = byWeight.filter(([, w]) => w <= -2).map(([g]) => g).reverse().slice(0, 3)
   const eras = learnedTraits(state.model, 'era', { limit: 2, min: 0.3 })
-  const lengths = learnedTraits(state.model, 'length', { limit: 1, min: 0.3 }).likes.map(item => ({ short: 'shorter films', medium: 'mid-length films', long: 'long epics' })[item.value]).filter(Boolean)
+  const lengths = learnedTraits(state.model, 'length', { limit: 1, min: 0.3 }).likes.map(item => ({ short: t('shorter films'), medium: t('mid-length films'), long: t('long epics') })[item.value]).filter(Boolean)
   return {
-    likes: [...lovedGenres, ...eras.likes.map(item => `${item.value} movies`), ...lengths],
-    dislikes: [...avoidedGenres, ...eras.dislikes.map(item => `${item.value} movies`)],
+    likes: [...lovedGenres, ...eras.likes.map(item => t('{decade} movies', { decade: item.value })), ...lengths],
+    dislikes: [...avoidedGenres, ...eras.dislikes.map(item => t('{decade} movies', { decade: item.value }))],
     signals: state.model.samples || 0,
   }
 }
@@ -183,8 +187,13 @@ export function tonightPicks(candidates, state, options = {}, count = 3) {
   const { mood = null, company = null } = options
   const maxMinutes = options.maxMinutes == null || options.maxMinutes >= LENGTH_ANY ? Infinity : options.maxMinutes
   const prefs = state.prefs
+  // options.scores: taste points per movie id (from the catalog model). options.watchlist: ids of watchlist
+  // movies allowed to compete (they'd otherwise be excluded as already in the library).
+  const scores = options.scores || null
+  const onList = movie => Boolean(options.watchlist?.has(movie.id)) && state.library[movieKey(movie)]?.status === 'watchlist'
   const pool = candidates.filter(movie => {
-    if (!movie || isExcluded(movie, state) || state.tonightHistory.includes(movieKey(movie))) return false
+    if (!movie || state.tonightHistory.includes(movieKey(movie))) return false
+    if (onList(movie) ? blockedByFilters(movie, prefs) : isExcluded(movie, state)) return false
     const runtime = movie.details?.runtime || 0
     if (runtime && runtime > maxMinutes) return false
     const genres = movie.allGenres || movie.genres || []
@@ -203,7 +212,7 @@ export function tonightPicks(candidates, state, options = {}, count = 3) {
   const scored = base.map(movie => {
     const where = availability(movie, prefs)
     const genres = movie.allGenres || movie.genres || []
-    let score = tonightScore(movie, state) + moodFit(movie, mood) * 12 + (where.mine ? 30 : where.free ? 18 : 0)
+    let score = (scores?.has(movie.id) ? scores.get(movie.id) + (movie.details?.providers?.stream?.length ? 25 : 0) : tonightScore(movie, state)) + moodFit(movie, mood) * 12 + (where.mine ? 30 : where.free ? 18 : 0)
     if (company === 'family' && genres.some(genre => ['Family', 'Animation'].includes(genre))) score += 15
     if (company === 'couple' && genres.some(genre => ['Romance', 'Comedy'].includes(genre))) score += 8
     return { movie, score, where }
@@ -218,11 +227,67 @@ export function tonightPicks(candidates, state, options = {}, count = 3) {
   for (const item of scored) { if (picks.length >= count) break; if (!picks.includes(item)) picks.push(item) }
   return picks.map(({ movie, where }) => {
     const reasons = []
-    if (where.mine) reasons.push(`On ${serviceName(where.mine.name)}`)
-    else if (where.free) reasons.push(`Free on ${serviceName(where.free.name)}`)
-    else if (movie.details?.providers?.stream?.length) reasons.push(`Streaming on ${serviceName(movie.details.providers.stream[0].name)}`)
+    if (onList(movie)) reasons.push(t('On your watchlist'))
+    if (where.mine) reasons.push(t('On {service}', { service: serviceName(where.mine.name) }))
+    else if (where.free) reasons.push(t('Free on {service}', { service: serviceName(where.free.name) }))
+    else if (movie.details?.providers?.stream?.length) reasons.push(t('Streaming on {service}', { service: serviceName(movie.details.providers.stream[0].name) }))
     if (movie.details?.runtime) reasons.push(formatMinutes(movie.details.runtime))
     if (mood && moodFit(movie, mood) > 0) reasons.push(MOODS[mood].label)
     return { movie, where, reasons }
   })
+}
+
+// ---- Watchlist ----
+
+// Sorted for deciding: on your services first, then free, then streaming elsewhere, then the rest.
+// Within each group, the best match for your taste comes first. Movies need details/cached providers for tiers.
+export function rankWatchlist(movies, state) {
+  return movies.map(movie => {
+    const where = availability(movie, state.prefs)
+    const stream = movie.details?.providers?.stream || []
+    const known = Boolean(movie.details?.providers)
+    const tier = where.mine ? 0 : where.free ? 1 : stream.length ? 2 : known ? 3 : 4
+    return { movie, where, tier, elsewhere: !where.mine && !where.free ? stream[0] || null : null, score: tasteScore(movie, state) }
+  }).sort((a, b) => a.tier - b.tier || b.score - a.score || a.movie.id - b.movie.id)
+}
+
+// "Pick one for me" from the watchlist: the best match among what you can watch right now.
+export function pickFromWatchlist(movies, state, skipIds = []) {
+  const ranked = rankWatchlist(movies, state).filter(item => !skipIds.includes(item.movie.id))
+  if (!ranked.length) return null
+  const best = ranked[0].tier
+  const pool = ranked.filter(item => item.tier === best)
+  // Mostly the top match, sometimes the runner-up, so repeated taps don't feel stuck.
+  return (pool.length > 1 && Math.random() < 0.25 ? pool[1] : pool[0])
+}
+
+// ---- Watch Together ----
+
+// Movies in a group that you and at least one friend want to see ("matches"), most shared first.
+// group: { id, members: [{ id, name, me }], watchlists: [{ userId, movie }] }
+export function groupMatches(group, state) {
+  const mine = new Set(Object.values(state.library).filter(entry => entry.status === 'watchlist').map(entry => entry.movie.id))
+  const names = new Map(group.members.map(member => [member.id, member.name]))
+  const byMovie = new Map()
+  for (const item of group.watchlists || []) {
+    if (!names.has(item.userId)) continue
+    const found = byMovie.get(item.movie.id) || { movie: state.library[movieKey(item.movie)]?.movie || item.movie, people: [] }
+    if (!found.people.includes(names.get(item.userId))) found.people.push(names.get(item.userId))
+    byMovie.set(item.movie.id, found)
+  }
+  const total = group.members.length
+  return [...byMovie.values()]
+    .filter(item => mine.has(item.movie.id))
+    .map(item => ({ ...item, key: `${group.id}:${item.movie.id}`, count: item.people.length + 1, total, everyone: item.people.length + 1 >= total }))
+    .sort((a, b) => b.count - a.count || tasteScore(b.movie, state) - tasteScore(a.movie, state) || a.movie.id - b.movie.id)
+}
+
+// Friends (across all groups) who also have this movie on their watchlist.
+export function friendsWhoWant(movie, groups = []) {
+  const people = new Set()
+  for (const group of groups) {
+    const names = new Map(group.members.filter(member => !member.me).map(member => [member.id, member.name]))
+    for (const item of group.watchlists || []) if (item.movie.id === movie?.id && names.has(item.userId)) people.add(names.get(item.userId))
+  }
+  return [...people]
 }

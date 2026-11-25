@@ -11,8 +11,8 @@ const allowedParams = new Set([
   'vote_count.gte', 'vote_average.gte', 'with_genres', 'without_genres',
   'with_people', 'with_original_language',
   'certification_country', 'certification', 'certification.lte',
-  'primary_release_date.lte', 'primary_release_date.gte',
-  'watch_region', 'with_watch_providers', 'with_watch_monetization_types', 'append_to_response',
+  'primary_release_date.lte', 'primary_release_date.gte', 'release_date.lte', 'release_date.gte', 'with_release_type', 'with_runtime.gte',
+  'watch_region', 'with_watch_providers', 'with_watch_monetization_types', 'append_to_response', 'include_video_language',
 ])
 
 const allowedAppends = new Set(['videos', 'credits', 'reviews', 'watch/providers', 'release_dates', 'recommendations'])
