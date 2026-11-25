@@ -7,7 +7,10 @@ import { useEngine } from '@/lib/engine';
 import { usePalette } from '@/lib/ui';
 import { t } from '@/lib/i18n';
 
-// Web preview only: a bottom tab bar that mimics the iOS one.
+// Clears the iPhone's home indicator when the site is installed on the home screen (0 elsewhere).
+const HOME_INDICATOR = 'max(6px, env(safe-area-inset-bottom))' as unknown as number;
+
+// Web version: a bottom tab bar that mimics the iOS one.
 export default function AppTabs() {
   useEngine();
   const p = usePalette();
@@ -15,7 +18,7 @@ export default function AppTabs() {
     <Tabs>
       <TabSlot style={{ flex: 1 }} />
       <TabList asChild>
-        <View style={StyleSheet.flatten([styles.bar, { backgroundColor: p.elevated, borderTopColor: p.separator }])}>
+        <View style={StyleSheet.flatten([styles.bar, { backgroundColor: p.elevated, borderTopColor: p.separator, paddingBottom: HOME_INDICATOR }])}>
           <TabTrigger name="index" href="/" asChild><TabButton glyph="✦">{t('Discover')}</TabButton></TabTrigger>
           <TabTrigger name="search" href="/search" asChild><TabButton glyph="⌕">{t('Search')}</TabButton></TabTrigger>
           <TabTrigger name="watchlist" href="/watchlist" asChild><TabButton glyph="⌑">{t('Watchlist')}</TabButton></TabTrigger>
