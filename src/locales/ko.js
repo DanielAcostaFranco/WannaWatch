@@ -360,7 +360,7 @@ export default {
   "Account": "계정",
   "New Group": "새 그룹",
   "Together": "함께",
-  "We’ll email you a 6-digit code. Your account syncs your lists and lets you watch together with friends.": "6자리 코드를 이메일로 보내드려요. 계정으로 목록을 동기화하고 친구와 함께 볼 영화를 찾을 수 있어요.",
+  "We’ll email you an 8-digit code. Your account syncs your lists and lets you watch together with friends.": "8자리 코드를 이메일로 보내드려요. 계정으로 목록을 동기화하고 친구와 함께 볼 영화를 찾을 수 있어요.",
   "Send Code": "코드 보내기",
   "Check your email": "이메일을 확인하세요",
   "Enter the code we sent to {email}.": "{email}(으)로 보낸 코드를 입력하세요.",
@@ -416,4 +416,7 @@ export default {
   "Movies You Love": "좋아하는 영화",
   "On your watchlist": "내 목록에 있음",
   "New release": "신작",
+  "From {name}": "{name}님의 초대",
+  "1 person in the group": "그룹에 1명",
+  "{count} people in the group": "그룹에 {count}명",
 }

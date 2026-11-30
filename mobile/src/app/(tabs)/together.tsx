@@ -7,7 +7,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-screens/experimental';
 
 import {
-  acceptGroupInvite, accountsEnabled, currentAccount, declineGroupInvite, markMatchesSeen, matchesFor, refreshTogether, togetherState, useEngine,
+  acceptGroupInvite, accountsEnabled, currentAccount, declineGroupInvite, markMatchesSeen, matchesFor, refreshTogether, togetherState, useEngine, type Invite,
 } from '@/lib/engine';
 import { t } from '@/lib/i18n';
 import { Button, Group, Icon, LargeTitle, Row, SectionFooter, SectionHeader, usePalette } from '@/lib/ui';
@@ -49,7 +49,7 @@ export default function TogetherScreen() {
                 <SectionHeader>{t('Invitations')}</SectionHeader>
                 <Group>
                   {together.invites.map((invite, i) => (
-                    <Row key={invite.id} title={invite.groupName} subtitle={t('You’re invited to this group')} last={i === together.invites.length - 1}
+                    <Row key={invite.id} title={invite.groupName} subtitle={inviteDetails(invite)} last={i === together.invites.length - 1}
                       right={
                         <View style={styles.inviteActions}>
                           <Button kind="gray" title={t('Decline')} disabled={Boolean(busy)} onPress={() => act(invite.id, () => declineGroupInvite(invite.id))} style={styles.smallButton} />
@@ -88,6 +88,15 @@ export default function TogetherScreen() {
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+// Who sent the invite (name and email, so you can tell who it really is) and how big the group is.
+function inviteDetails(invite: Invite) {
+  const from = invite.fromEmail
+    ? (invite.fromName && invite.fromName !== invite.fromEmail.split('@')[0] ? `${invite.fromName} (${invite.fromEmail})` : invite.fromEmail)
+    : '';
+  const size = invite.memberCount === 1 ? t('1 person in the group') : invite.memberCount > 1 ? t('{count} people in the group', { count: invite.memberCount }) : '';
+  return [from ? t('From {name}', { name: from }) : t('You’re invited to this group'), size].filter(Boolean).join('\n');
 }
 
 const styles = StyleSheet.create({

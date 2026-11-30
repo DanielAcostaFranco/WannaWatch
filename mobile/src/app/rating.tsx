@@ -12,7 +12,7 @@ export default function RatingScreen() {
   const p = usePalette();
   const only = state.prefs.ratingMode === 'only';
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
       <Segmented options={[['max', 'Up To'], ['only', 'Only']] as const} value={state.prefs.ratingMode} onChange={setRatingMode} />
       <SectionHeader>{t('US rating')}</SectionHeader>
       <Group>

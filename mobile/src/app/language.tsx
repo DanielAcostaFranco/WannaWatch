@@ -13,7 +13,7 @@ export default function LanguageScreen() {
   const check = (on: boolean) => <Text style={{ color: p.tint, fontSize: 18, width: 20 }}>{on ? '✓' : ''}</Text>;
   const choose = (code: string | null) => { setLanguagePref(code); router.back(); };
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
       <Group>
         <Row title={t('Automatic')} subtitle={t('Same as this device: {language}', { language: languageName(deviceLanguage()) })}
           right={check(!state.prefs.language)} onPress={() => choose(null)} />

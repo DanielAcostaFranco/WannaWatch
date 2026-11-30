@@ -53,6 +53,27 @@ test('ranking prefers the learned taste and keeps variety', () => {
   assert.deepEqual(varied.map(i => i.id), [1, 3], 'strong diversity skips the near-duplicate')
 })
 
+test('the deck doesn\'t get stuck on one kind of movie the person keeps liking', () => {
+  // 30 near-identical "superhero" films, plus films near other things they liked (a drama) and filler.
+  const drama = unit([0, 1, 0, 0.2])
+  const near = (v, i) => unit(v.map((c, d) => c + 0.05 * Math.sin(i * 7 + d * 3)))
+  const items = []
+  for (let i = 0; i < 30; i++) { const v = near(action, i); items.push({ id: 100 + i, vector: v, x: x(v) }) }
+  for (let i = 0; i < 10; i++) { const v = near(drama, i); items.push({ id: 200 + i, vector: v, x: x(v) }) }
+  for (let i = 0; i < 10; i++) { const v = near(romance, i); items.push({ id: 300 + i, vector: v, x: x(v) }) }
+  const taste = emptyTaste(4)
+  for (let i = 0; i < 20; i++) observe(taste, x(action), SIGNALS['seen-like'])
+  observe(taste, x(drama), SIGNALS['seen-like'])
+  const recent = items.slice(0, 12).map(it => it.vector) // the last cards were all superhero films
+  const deck = rank(taste, items.slice(12), { count: 12, explore: false, recent, anchors: [action, drama] })
+  const heroes = deck.filter(it => it.id < 200).length
+  assert.ok(heroes >= 4, 'still shows plenty of what they like')
+  assert.ok(heroes <= 9, `but not only that (${heroes} of 12)`)
+  assert.ok(deck.some(it => it.id >= 200 && it.id < 300), 'and brings back their other interest (the drama)')
+  // Without variety it would have been superhero films only.
+  assert.equal(rank(taste, items.slice(12), { count: 12, explore: false, diversity: 0 }).filter(it => it.id < 200).length, 12)
+})
+
 test('catalog: swipes teach the taste model and the deck skips decided movies', () => {
   const k = 4
   const vectors = [action, unit([0.9, 0.4, 0, 0]), romance, unit([0.1, 0, 0.95, 0.3])]
@@ -103,7 +124,7 @@ test('new releases join the catalog with a vector from the films their fans like
   const state = defaultState()
   ensureTaste(state)
   learnTaste(state, { id: 2 }, SIGNALS['seen-like'])
-  const deck = rankCatalog(state, { count: 3, explore: false }).map(movie => movie.id)
+  const deck = rankCatalog(state, { count: 3, explore: false, variety: {} }).map(movie => movie.id) // scoring only, no deck variety
   assert.ok(deck.includes(99), 'an action fan sees the new action film')
   assert.ok(!deck.includes(4) || deck.indexOf(99) < deck.indexOf(4), 'ahead of the romance')
 

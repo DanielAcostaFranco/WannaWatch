@@ -360,7 +360,7 @@ export default {
   "Account": "Compte",
   "New Group": "Nouveau groupe",
   "Together": "Ensemble",
-  "We’ll email you a 6-digit code. Your account syncs your lists and lets you watch together with friends.": "Nous vous enverrons un code à 6 chiffres. Votre compte synchronise vos listes et permet de regarder avec vos amis.",
+  "We’ll email you an 8-digit code. Your account syncs your lists and lets you watch together with friends.": "Nous vous enverrons un code à 8 chiffres. Votre compte synchronise vos listes et permet de regarder avec vos amis.",
   "Send Code": "Envoyer le code",
   "Check your email": "Consultez vos e-mails",
   "Enter the code we sent to {email}.": "Saisissez le code envoyé à {email}.",
@@ -416,4 +416,7 @@ export default {
   "Movies You Love": "Films que vous adorez",
   "On your watchlist": "Dans votre liste",
   "New release": "Nouveauté",
+  "From {name}": "De {name}",
+  "1 person in the group": "1 personne dans le groupe",
+  "{count} people in the group": "{count} personnes dans le groupe",
 }

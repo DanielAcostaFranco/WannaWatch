@@ -92,7 +92,7 @@ function rankQueue() {
   if (catalogReady()) {
     // Main path: the whole catalog ranked by this person's taste model (smart exploration + variety).
     const bonus = (movie: Movie) => { const full = known.get(movieKey(movie)); if (!full?.details) return 0; const where = availability(full, state.prefs); return where.mine ? 0.15 : where.free ? 0.08 : 0; };
-    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-8).map((key: string) => Number(key.split(':')[1])), bonus, random: swipeRandom() })
+    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-20).map((key: string) => Number(key.split(':')[1])), bonus, random: swipeRandom() })
       .map((movie: Movie) => remember(movie));
     return;
   }
@@ -554,7 +554,7 @@ export type Account = { email: string; name: string } | null;
 export type GroupMember = { id: string; name: string; email: string; me: boolean };
 export type Group = { id: string; name: string; mine: boolean; members: GroupMember[]; pending: { id: string; email: string }[]; watchlists: { userId: string; movie: Movie }[] };
 export type Match = { key: string; movie: Movie; people: string[]; count: number; total: number; everyone: boolean };
-export type Invite = { id: string; groupId: string; groupName: string };
+export type Invite = { id: string; groupId: string; groupName: string; fromName: string; fromEmail: string; memberCount: number };
 
 const together = { groups: [] as Group[], invites: [] as Invite[], loading: false, error: '', loaded: false };
 let account: Account = null;
@@ -654,7 +654,7 @@ if (supabase) {
   AppState.addEventListener('change', status => { if (status === 'active' && account) refreshTogether(); });
 }
 
-// Sign in with a 6-digit code sent by email (works in Expo Go, no links or redirects needed).
+// Sign in with an 8-digit code sent by email (works in Expo Go, no links or redirects needed).
 export async function sendSignInCode(email: string) {
   if (!supabase) throw new Error(t('Accounts aren’t set up for this app yet.'));
   if (!isEmail(email)) throw new Error(t('Enter a valid email address.'));

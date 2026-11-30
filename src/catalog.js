@@ -265,10 +265,24 @@ export async function refreshReleases({ storage, region = 'US', list, signals, n
 
 // ---- recommending
 
+// Films the person liked (loved, saved, or rated 4+), newest first: starting points for discovery cards.
+function likedVectors(state, limit = 60) {
+  const liked = Object.values(state.library || {})
+    .filter(entry => entry.reaction === 'seen-like' || entry.status === 'watchlist' || entry.rating >= 4)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+  const vectors = []
+  for (const entry of liked) {
+    const vector = catalogItem(entry.movie?.id ?? entry.id)?.vector
+    if (vector) vectors.push(vector)
+    if (vectors.length >= limit) break
+  }
+  return vectors
+}
+
 // Next movies for the deck: the whole catalog ranked by this person's taste, with filters applied.
 // bonus(movie) can add a small boost (e.g. available on my services).
-/** @param {any} state @param {{ count?: number, excludeIds?: number[], recentIds?: number[], bonus?: (movie: any) => number, explore?: boolean, random?: () => number }} [options] */
-export function rankCatalog(state, { count = 12, excludeIds = [], recentIds = [], bonus, explore = true, random } = {}) {
+/** @param {any} state @param {{ count?: number, excludeIds?: number[], recentIds?: number[], bonus?: (movie: any) => number, explore?: boolean, random?: () => number, variety?: any }} [options] */
+export function rankCatalog(state, { count = 12, excludeIds = [], recentIds = [], bonus, explore = true, random, variety } = {}) {
   if (!catalog) return []
   ensureTaste(state)
   const prefs = state.prefs
@@ -284,7 +298,7 @@ export function rankCatalog(state, { count = 12, excludeIds = [], recentIds = []
     candidates.push(bonus ? { ...item, bonus: bonus(movie) } : item)
   }
   const recent = recentIds.map(id => catalogItem(id)?.vector).filter(Boolean)
-  return rank(state.taste, candidates, { count, explore, recent, random }).map(item => item.movie)
+  return rank(state.taste, candidates, { count, explore, recent, random, anchors: likedVectors(state), ...(variety ? { variety } : {}) }).map(item => item.movie)
 }
 
 // Tonight's shortlist: the whole catalog filtered by length, mood and company (the catalog knows each

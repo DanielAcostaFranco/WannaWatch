@@ -6,9 +6,9 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from
 
 import { currentAccount, saveDisplayName, sendSignInCode, useEngine, validEmail, verifySignInCode } from '@/lib/engine';
 import { t } from '@/lib/i18n';
-import { Button, usePalette } from '@/lib/ui';
+import { Button, useFocusWhenOpen, usePalette } from '@/lib/ui';
 
-// Email → 6-digit code → your name. No passwords, no links to tap.
+// Email → 8-digit code → your name. No passwords, no links to tap.
 export default function SignInScreen() {
   useEngine();
   const p = usePalette();
@@ -17,6 +17,7 @@ export default function SignInScreen() {
   const [code, setCode] = useState('');
   const [name, setName] = useState(currentAccount()?.name || '');
   const [busy, setBusy] = useState(false);
+  const emailField = useFocusWhenOpen(step === 'email');
   const [error, setError] = useState('');
 
   // Signed in from the email link while this screen was open: go to the name step.
@@ -35,20 +36,20 @@ export default function SignInScreen() {
 
   const input = [styles.input, { backgroundColor: p.cell, color: p.label }];
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: p.bg }} automaticallyAdjustKeyboardInsets contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+    <ScrollView contentInsetAdjustmentBehavior="never" style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {step === 'email' ? (
           <>
             <Text style={[styles.title, { color: p.label }]}>{t('Sign in to WannaWatch')}</Text>
-            <Text style={[styles.text, { color: p.label2 }]}>{t('We’ll email you a 6-digit code. Your account syncs your lists and lets you watch together with friends.')}</Text>
-            <TextInput value={email} onChangeText={setEmail} placeholder={t('Email address')} placeholderTextColor={p.label3} style={input}
-              keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="send" onSubmitEditing={send} autoFocus />
+            <Text style={[styles.text, { color: p.label2 }]}>{t('We’ll email you an 8-digit code. Your account syncs your lists and lets you watch together with friends.')}</Text>
+            <TextInput ref={emailField} value={email} onChangeText={setEmail} placeholder={t('Email address')} placeholderTextColor={p.label3} style={input}
+              keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email" textContentType="emailAddress" returnKeyType="send" onSubmitEditing={send} />
             <Button title={busy ? t('Sending…') : t('Send Code')} onPress={send} disabled={busy || !validEmail(email)} />
           </>
         ) : step === 'code' ? (
           <>
             <Text style={[styles.title, { color: p.label }]}>{t('Check your email')}</Text>
             <Text style={[styles.text, { color: p.label2 }]}>{t('We sent an email to {email}. Open it on this iPhone and tap the link, or enter the code if it has one.', { email: email.trim() })}</Text>
-            <TextInput value={code} onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, 8))} placeholder="123456" placeholderTextColor={p.label3}
+            <TextInput value={code} onChangeText={value => setCode(value.replace(/\D/g, '').slice(0, 8))} placeholder="12345678" placeholderTextColor={p.label3}
               style={[input, styles.code]} keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" returnKeyType="done" onSubmitEditing={verify} autoFocus />
             <Button title={busy ? t('Checking…') : t('Sign In')} onPress={verify} disabled={busy || code.length < 6} />
             <Button kind="gray" title={t('Use a different email')} onPress={() => { setStep('email'); setCode(''); setError(''); }} />

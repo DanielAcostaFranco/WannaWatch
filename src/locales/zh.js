@@ -360,7 +360,7 @@ export default {
   "Account": "账号",
   "New Group": "新建群组",
   "Together": "一起看",
-  "We’ll email you a 6-digit code. Your account syncs your lists and lets you watch together with friends.": "我们会给你发送 6 位验证码。账号会同步你的清单，并可与朋友一起选片。",
+  "We’ll email you an 8-digit code. Your account syncs your lists and lets you watch together with friends.": "我们会给你发送 8 位验证码。账号会同步你的清单，并可与朋友一起选片。",
   "Send Code": "发送验证码",
   "Check your email": "查看你的邮箱",
   "Enter the code we sent to {email}.": "请输入发送到 {email} 的验证码。",
@@ -416,4 +416,7 @@ export default {
   "Movies You Love": "你喜爱的电影",
   "On your watchlist": "在想看清单中",
   "New release": "新片",
+  "From {name}": "来自 {name}",
+  "1 person in the group": "群组中有 1 人",
+  "{count} people in the group": "群组中有 {count} 人",
 }

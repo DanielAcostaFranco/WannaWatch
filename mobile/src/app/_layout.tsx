@@ -14,6 +14,10 @@ import { usePalette } from '@/lib/ui';
 
 SplashScreen.preventAutoHideAsync();
 
+// Forms with text fields get a solid title bar, so content starts below it and iOS has nothing to scroll
+// when the keyboard opens (with the see-through bar the form jumped up under the title).
+const solidBar = (bg: string) => ({ headerTransparent: false, headerStyle: { backgroundColor: bg }, headerShadowVisible: false });
+
 // On iPhone you close a sheet by swiping it down. The web version has no such gesture, so sheets get a button.
 function closeButton(label: 'Done' | 'Cancel', color: string) {
   if (Platform.OS !== 'web') return {};
@@ -51,9 +55,9 @@ export default function RootLayout() {
             <Stack.Screen name="services" options={{ ...closeButton('Done', p.tint), presentation: 'modal', title: t('My Services') }} />
             <Stack.Screen name="tonight" options={{ presentation: 'modal', headerShown: false }} />
             <Stack.Screen name="people" options={{ ...closeButton('Done', p.tint), presentation: 'modal', title: t('Actors & Directors') }} />
-            <Stack.Screen name="signin" options={{ ...closeButton('Cancel', p.tint), presentation: 'modal', title: t('Account') }} />
-            <Stack.Screen name="new-group" options={{ ...closeButton('Cancel', p.tint), presentation: 'modal', title: t('New Group') }} />
-            <Stack.Screen name="group/[id]" options={{ title: '', headerBackTitle: t('Together') }} />
+            <Stack.Screen name="signin" options={{ ...closeButton('Cancel', p.tint), ...solidBar(p.bg), presentation: 'modal', title: t('Account') }} />
+            <Stack.Screen name="new-group" options={{ ...closeButton('Cancel', p.tint), ...solidBar(p.bg), presentation: 'modal', title: t('New Group') }} />
+            <Stack.Screen name="group/[id]" options={{ ...solidBar(p.bg), title: '', headerBackTitle: t('Together') }} />
             <Stack.Screen name="favorites" options={{ presentation: 'modal', headerShown: false }} />
             <Stack.Screen name="language" options={{ ...closeButton('Done', p.tint), presentation: 'modal', title: t('Language') }} />
             <Stack.Screen name="region" options={{ ...closeButton('Done', p.tint), presentation: 'modal', title: t('Streaming Region') }} />

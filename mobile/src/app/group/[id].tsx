@@ -2,7 +2,7 @@
 
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import {
   cancelGroupInvite, inviteFriend, leaveWatchGroup, markMatchesSeen, matchesFor, refreshTogether, togetherState, useEngine, validEmail,
@@ -48,9 +48,11 @@ export default function GroupScreen() {
   const who = (people: string[], everyone: boolean) => everyone ? t('Everyone wants to watch it') : t('You and {names}', { names: people.join(', ') });
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: p.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <>
       <Stack.Screen options={{ title: group.name }} />
-      <ScrollView contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+      {/* "automatic" keeps the content below the (see-through) title bar; the keyboard insets replace KeyboardAvoidingView. */}
+      <ScrollView contentInsetAdjustmentBehavior="never" style={{ flex: 1, backgroundColor: p.bg }}
+        contentContainerStyle={{ paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
         <SectionHeader>{t('Matches')}</SectionHeader>
         {matches.length ? (
           <Group>
@@ -94,7 +96,7 @@ export default function GroupScreen() {
         <View style={{ height: 28 }} />
         <Group><Row title={t('Leave Group')} destructive centered last onPress={leave} /></Group>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </>
   );
 }
 

@@ -76,7 +76,7 @@ function rankQueue() {
   if (catalogReady()) {
     // Main path: the whole catalog ranked by this person's taste model (with smart exploration and variety).
     const bonus = movie => { const full = known.get(movieKey(movie)); if (!full?.details) return 0; const where = availability(full, state.prefs); return where.mine ? 0.15 : where.free ? 0.08 : 0 }
-    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-8).map(key => Number(key.split(':')[1])), bonus, random: swipeRandom() })
+    feed.queue = rankCatalog(state, { count: 12, excludeIds: [state.current?.id].filter(Boolean), recentIds: state.decided.slice(-20).map(key => Number(key.split(':')[1])), bonus, random: swipeRandom() })
       .map(movie => remember(movie))
     return
   }

@@ -27,7 +27,7 @@ export default function ServicesScreen() {
   const providers = list?.region === region ? list : null;
 
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
       <SectionHeader> </SectionHeader>
       <Group>
         <Row title={t('Free movies (with ads)')} subtitle={t('Tubi, Pluto TV, YouTube Free, Plex…')} right={<Switch value={state.prefs.includeFree} onValueChange={on => setServiceOption('includeFree', on)} />} />

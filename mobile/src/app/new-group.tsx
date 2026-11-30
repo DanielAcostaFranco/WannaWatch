@@ -7,7 +7,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, 
 import { newGroup, useEngine, validEmail } from '@/lib/engine';
 import { t } from '@/lib/i18n';
 import { shareInvite } from '@/lib/share-invite';
-import { Button, Group, Row, SectionFooter, SectionHeader, usePalette } from '@/lib/ui';
+import { Button, Group, Row, SectionFooter, SectionHeader, useFocusWhenOpen, usePalette } from '@/lib/ui';
 
 export default function NewGroupScreen() {
   useEngine();
@@ -16,6 +16,7 @@ export default function NewGroupScreen() {
   const [email, setEmail] = useState('');
   const [emails, setEmails] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const nameField = useFocusWhenOpen();
   const [error, setError] = useState('');
 
   const add = () => {
@@ -37,9 +38,9 @@ export default function NewGroupScreen() {
   const input = [styles.input, { backgroundColor: p.cell, color: p.label }];
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: p.bg }} automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+    <ScrollView contentInsetAdjustmentBehavior="never" style={{ flex: 1, backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
         <SectionHeader>{t('Group name')}</SectionHeader>
-        <TextInput value={name} onChangeText={setName} placeholder={t('Movie Night')} placeholderTextColor={p.label3} style={input} maxLength={60} autoFocus returnKeyType="next" />
+        <TextInput ref={nameField} value={name} onChangeText={setName} placeholder={t('Movie Night')} placeholderTextColor={p.label3} style={input} maxLength={60} returnKeyType="next" />
         <SectionFooter>{t('A couple is just a group of two.')}</SectionFooter>
 
         <SectionHeader>{t('Invite by email')}</SectionHeader>

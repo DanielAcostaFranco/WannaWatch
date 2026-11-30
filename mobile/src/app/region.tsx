@@ -13,7 +13,7 @@ export default function RegionScreen() {
   const p = usePalette();
   const entries = Object.entries(REGIONS);
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
       <SectionHeader>{t('Where you watch')}</SectionHeader>
       <Group>
         {entries.map(([code, name], i) => (

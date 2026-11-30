@@ -1,7 +1,7 @@
 import { Image } from 'expo-image';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import type { ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { useEffect, useRef, type ComponentRef, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View, type StyleProp, TextInput, type TextStyle, type ViewStyle } from 'react-native';
 
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { imageUrl } from '../../../src/tmdb.js';
@@ -183,3 +183,15 @@ export const styles = StyleSheet.create({
 });
 
 export const isIOS = Platform.OS === 'ios';
+
+// Focuses a text field once a sheet has finished sliding up. With autoFocus the keyboard opens mid-animation
+// and iOS scrolls the sheet's content up under its title bar, hiding the first label.
+export function useFocusWhenOpen(enabled = true) {
+  const ref = useRef<ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setTimeout(() => ref.current?.focus(), 450);
+    return () => clearTimeout(timer);
+  }, [enabled]);
+  return ref;
+}

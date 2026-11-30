@@ -81,29 +81,80 @@ function gaussian(random) {
 
 const dot = (a, b) => { let s = 0; for (let i = 0; i < Math.min(a.length, b.length); i++) s += a[i] * b[i]; return s }
 
+// Deck variety. Liking a few films of one kind pulls the profile hard toward it, and ranking by similarity
+// alone then fills the deck with near-copies (20 superhero films in a row). Three guards:
+// - crowding: a candidate loses score the more of the recent cards (`window`) it resembles, not just the
+//   single closest one, so a kind that already filled the last cards has to wait its turn;
+// - discovery slots: every `discoverEvery`-th card comes from another part of the person's taste. It starts
+//   from one of the films they liked (`anchors`) that's unlike the recent cards, and picks the candidate
+//   closest to it that's also unlike the recent cards — "more like Parasite" between the superhero films;
+// - with no such liked film yet, the discovery card is simply the best film unlike the recent ones.
+export const DECK_VARIETY = { diversity: 0.25, crowding: 1, window: 20, discoverEvery: 4, distinct: 0.45, pool: 400 }
+
 // Ranks candidates: items = [{ id, vector, x, bonus? }]. Returns the top `count` in show order.
-// explore=false uses the profile as-is (for evaluation and "best match" lists).
-export function rank(taste, items, { count = 20, explore = true, diversity = 0.25, random = Math.random, recent = [], params = TASTE_PARAMS } = {}) {
+// explore=false uses the profile as-is (for evaluation and "best match" lists). diversity=0 skips variety.
+// anchors: unit vectors of films the person liked, for discovery slots.
+export function rank(taste, items, { count = 20, explore = true, diversity = DECK_VARIETY.diversity, variety = DECK_VARIETY, anchors = [], random = Math.random, recent = [], params = TASTE_PARAMS } = {}) {
   const direction = explore ? sampleProfile(taste, random, params) : unitProfile(taste)
   const scored = items.map(item => ({ item, score: scoreWith(direction, taste, item.x, params) + (item.bonus || 0) }))
   scored.sort((a, b) => b.score - a.score)
   if (!diversity) return scored.slice(0, count).map(s => s.item)
-  // Maximal marginal relevance over a shortlist: trade a little score for variety.
-  const pool = scored.slice(0, Math.max(count * 6, 60))
+  const { crowding = 0, window = 8, discoverEvery = 0, distinct = 0.45, pool: poolSize = 60 } = variety || {}
+  // Maximal marginal relevance over a shortlist: trade some score for variety.
+  const pool = scored.slice(0, Math.max(count * 6, poolSize))
   const picked = []
-  const shown = [...recent]
-  while (picked.length < count && pool.length) {
-    let best = 0, bestValue = -Infinity
-    for (let i = 0; i < pool.length; i++) {
-      let similarity = 0
-      for (const v of shown) similarity = Math.max(similarity, dot(pool[i].item.vector, v))
-      const value = pool[i].score - diversity * similarity
-      if (value > bestValue) { bestValue = value; best = i }
+  const shown = recent.slice(-window)
+  const taken = new Set()
+  // How much a vector resembles the recent cards: the closest one, and how crowded its neighborhood is.
+  const resemblance = vector => {
+    let closest = 0, crowd = 0
+    for (const v of shown) {
+      const s = dot(vector, v)
+      if (s > closest) closest = s
+      if (s > distinct) crowd += s
     }
-    const [choice] = pool.splice(best, 1)
+    return { closest, crowd: shown.length ? crowd / shown.length : 0 }
+  }
+  const usedAnchors = new Set()
+  const discoverPick = () => {
+    // Liked films from parts of their taste the recent cards haven't covered; pick one at random.
+    const fresh = anchors.map((v, i) => ({ v, i })).filter(a => !usedAnchors.has(a.i) && resemblance(a.v).closest < distinct)
+    if (fresh.length) {
+      const anchor = fresh[Math.floor(random() * fresh.length)]
+      usedAnchors.add(anchor.i)
+      let best = null, bestValue = -Infinity
+      // Among the better half of the catalog for this person: close to the anchor, unlike the recent cards.
+      for (const entry of scored.slice(0, Math.max(2000, Math.floor(scored.length / 2)))) {
+        if (taken.has(entry.item.id)) continue
+        const near = dot(entry.item.vector, anchor.v)
+        if (near < distinct || resemblance(entry.item.vector).closest >= distinct) continue
+        const value = near + 0.5 * entry.score
+        if (value > bestValue) { bestValue = value; best = entry }
+      }
+      if (best) return best
+    }
+    for (const entry of scored) {
+      if (!taken.has(entry.item.id) && resemblance(entry.item.vector).closest < distinct) return entry
+    }
+    return null
+  }
+  while (picked.length < count) {
+    const discover = discoverEvery && shown.length >= discoverEvery && picked.length % discoverEvery === discoverEvery - 1
+    let choice = discover ? discoverPick() : null
+    if (!choice) {
+      let bestValue = -Infinity
+      for (const entry of pool) {
+        if (taken.has(entry.item.id)) continue
+        const { closest, crowd } = resemblance(entry.item.vector)
+        const value = entry.score - diversity * closest - crowding * crowd
+        if (value > bestValue) { bestValue = value; choice = entry }
+      }
+    }
+    if (!choice) break
+    taken.add(choice.item.id)
     picked.push(choice.item)
     shown.push(choice.item.vector)
-    if (shown.length > 8) shown.shift()
+    if (shown.length > window) shown.shift()
   }
   return picked
 }

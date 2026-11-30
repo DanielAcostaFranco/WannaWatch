@@ -12,7 +12,7 @@ export default function HiddenGenresScreen() {
   const p = usePalette();
   const hidden: string[] = state.prefs.excludedGenres;
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }}>
       <SectionHeader>{`${t('Never show')} · ${hidden.length}/${LIMITS.excludedGenres}`}</SectionHeader>
       <View style={styles.chips}>
         {Object.values(GENRES).sort().map(genre => (

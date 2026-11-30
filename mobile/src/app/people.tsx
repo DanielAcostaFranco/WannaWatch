@@ -32,7 +32,7 @@ export default function PeopleScreen() {
   }, [q]);
 
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingBottom: 32 }} keyboardShouldPersistTaps="handled">
       <View style={[styles.field, { backgroundColor: p.fill }]}>
         <Text style={{ color: p.label2 }}>⌕</Text>
         <TextInput value={query} onChangeText={setQuery} placeholder={t('Search actors or directors')} placeholderTextColor={p.label2} style={[styles.input, { color: p.label }]} autoCorrect={false} clearButtonMode="while-editing" />

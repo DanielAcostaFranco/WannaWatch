@@ -13,7 +13,7 @@ export default function GenresScreen() {
   const selected: string[] = state.prefs.genres;
   const only = state.prefs.genreMode === 'only';
   return (
-    <ScrollView style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
+    <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: p.bg }} contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}>
       <Segmented options={[['prefer', 'Prefer These'], ['only', 'Only These']] as const} value={state.prefs.genreMode} onChange={setGenreMode} />
       <SectionHeader>{`${t('Favorites')} · ${selected.length}/${LIMITS.genres}`}</SectionHeader>
       <View style={styles.chips}>

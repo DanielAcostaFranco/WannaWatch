@@ -10,7 +10,7 @@ WannaWatch ranks movies with two parts:
 2. **A personal taste profile** (in the app, `src/taste.js`). Each person's profile is a vector in the same space: the weighted sum of what they liked, minus a gentler weight for what they didn't. "Loved it" and high ratings count more, and a pass counts least.
    - **Ranking:** a movie's score is its similarity to the profile, plus a nudge toward well-known, well-rated films. That nudge is strong for new users and fades as the profile fills in.
    - **Exploration:** Thompson-style noise on the profile, which shrinks with feedback.
-   - **Variety:** a maximal-marginal-relevance pass, so the deck isn't ten near-identical films.
+   - **Variety** (`DECK_VARIETY` in `src/taste.js`): liking several films of one kind used to fill the deck with near-copies (100% superhero films after a while, in `variety.mjs`'s simulation). Now a film loses points the more of the last 20 cards it resembles, and every 4th card comes from another part of the person's taste: a film close to something else they liked, unlike the recent cards. In the same simulation, superhero films settle around half the deck, with at most 2–3 in a row.
 
 New users start by picking a few movies they love, which gives the profile a strong first signal.
 
@@ -34,6 +34,8 @@ node scripts/catalog/evaluate.mjs                 # compare models
 node scripts/catalog/evaluate.mjs --compare       # current catalog vs the previous one (.cache/v1/ids.json)
 node scripts/catalog/demo.mjs 129 372058 862      # what someone who loves these movies would see
 node scripts/catalog/experiment.mjs --profile     # try settings on a subset of people
+node scripts/catalog/variety.mjs                  # does the deck get stuck on one kind of movie?
+node scripts/catalog/variety.mjs --accuracy       # what the deck's variety costs in accuracy
 ```
 
 The evaluation uses MovieLens "small", real ratings from about 600 people. It is downloaded into `.cache/movielens` and is only used for measuring, never shipped in the app, because its license doesn't allow commercial use.
@@ -60,3 +62,12 @@ Same people (602) and the same movies to predict. A film missing from a catalog 
 
 Pushing the bigger catalog harder toward popular films raises NDCG to as much as 0.093, but halves the beyond-blockbusters hit rate (13%). The taste settings were kept, since they favor real taste over popularity.
 
+
+### Deck variety (2026-11-30)
+
+Measured with the deck's own ranking (variety on), same 602 people. Variety always costs some accuracy on this test, because it only rewards guessing the next film, not a deck that keeps showing the rest of someone's taste.
+
+| Deck | NDCG@20 | Hit rate | Hit rate after 5 ratings | Beyond blockbusters NDCG / hit | Superhero share (simulation) |
+|---|---|---|---|---|---|
+| Previous variety | 0.080 | 56% | 41% | 0.022 / 24% | 100% |
+| **Current variety** | 0.071 | 55% | **42%** | 0.017 / 21% | **48%** |

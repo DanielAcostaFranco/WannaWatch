@@ -144,7 +144,8 @@ export async function loadTogether() {
   if (!supabase || !user) return { groups: [], invites: [] }
   const [memberships, invites] = await Promise.all([
     supabase.from('watch_group_members').select('group_id, watch_groups(id, name, created_by, created_at)').eq('user_id', user.id),
-    supabase.from('watch_group_invites').select('id, group_id, invited_by, created_at, watch_groups(name)').eq('email', normalizeEmail(user.email)),
+    // Invites for me with who sent them (an invitee can't see the group's people yet, so this goes through a function).
+    supabase.rpc('my_watch_group_invites'),
   ])
   if (memberships.error) throw memberships.error
   warn('invites', invites.error)
@@ -171,7 +172,11 @@ export async function loadTogether() {
   }))
   return {
     groups: groups.sort((a, b) => a.name.localeCompare(b.name)),
-    invites: (invites.data || []).map(invite => ({ id: invite.id, groupId: invite.group_id, groupName: invite.watch_groups?.name || '' })),
+    invites: (invites.data || []).map(invite => ({
+      id: invite.invite_id, groupId: invite.group_id, groupName: invite.group_name || '',
+      fromName: invite.invited_by_name || invite.invited_by_email?.split('@')[0] || '', fromEmail: invite.invited_by_email || '',
+      memberCount: invite.member_count || 0,
+    })),
   }
 }
 
