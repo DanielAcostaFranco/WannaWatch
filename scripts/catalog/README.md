@@ -16,6 +16,8 @@ New users start by picking a few movies they love, which gives the profile a str
 
 **New releases between rebuilds.** Once a day the apps ask TMDB for popular recent films the catalog doesn't have yet (`recentReleases` in `src/tmdb.js`): ones out in theaters in the last 90 days, and ones released to stream or rent in the user's region in the last 60. Each one gets a stand-in vector, the weighted average of the catalog films TMDB says its fans also liked, and is added to the in-memory catalog (`refreshReleases` in `src/catalog.js`). They're ranked like any other film and labeled "New release". They're kept for 150 days, or until a rebuild gives them a full vector.
 
+**Parents guide.** `public/catalog/parents.json` gives films five levels from 0 (none) to 10 (very strong): bad language, drugs & alcohol, violence & gore, sex & nudity, and sensitive themes. They're AI estimates written by Claude in a Claude Code session (no API key), most-voted films first, and the movie sheet labels them as estimates. The file is separate from the catalog, so adding films doesn't need a rebuild. Films without levels just don't show the section. After a rebuild or a batch of new releases, `node scripts/catalog/parents.mjs` lists the next films to rate, and `--check` validates the file.
+
 ## Rebuild
 
 ```bash

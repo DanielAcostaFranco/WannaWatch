@@ -405,3 +405,41 @@ export function onboardingChoices(count = 36, { exclude = [] } = {}) {
 const similarity = (a, b) => { let s = 0; for (let d = 0; d < a.vector.length; d++) s += a.vector[d] * b.vector[d]; return s }
 
 export const tasteParams = TASTE_PARAMS
+
+// ---- parents guide
+// Per-film levels from 0 (none) to 10 (very strong) for bad language, drugs & alcohol, violence & gore,
+// sex & nudity and sensitive themes. They're AI estimates (public/catalog/parents.json), kept in their own
+// small file so they can grow without rebuilding the catalog. The last copy is kept for offline use.
+
+export const PARENTS_FILE = 'catalog/parents.json'
+export const PARENTS_CATEGORIES = ['language', 'drugs', 'violence', 'sex', 'themes']
+const PARENTS_KEY = 'wannawatch-parents-v1'
+let parents = null
+
+function useParents(data) {
+  if (!data?.films || typeof data.films !== 'object') return false
+  parents = data.films
+  return true
+}
+
+/** @param {string} [baseUrl] @param {{ get: (key: string) => any, set: (key: string, value: any) => void } | null} [storage] */
+export async function loadParentsGuide(baseUrl = '', storage = null) {
+  try { const saved = storage?.get(PARENTS_KEY); if (saved) useParents(JSON.parse(saved)) } catch {}
+  try {
+    // Hourly cache-buster: the file grows as more films get levels, so a cached copy shouldn't linger.
+    const response = await fetch(`${baseUrl.replace(/\/$/, '')}/${PARENTS_FILE}?h=${Math.floor(Date.now() / 3600000)}`)
+    if (!response.ok) return parentsCount()
+    const data = await response.json()
+    if (useParents(data)) { try { storage?.set(PARENTS_KEY, JSON.stringify(data)) } catch {} }
+  } catch {}
+  return parentsCount()
+}
+
+export const parentsCount = () => (parents ? Object.keys(parents).length : 0)
+
+// { language, drugs, violence, sex, themes } or null when this film hasn't been rated yet.
+export function parentsGuide(id) {
+  const levels = parents?.[String(id)]
+  if (!Array.isArray(levels) || levels.length < PARENTS_CATEGORIES.length) return null
+  return Object.fromEntries(PARENTS_CATEGORIES.map((name, i) => [name, Math.max(0, Math.min(10, Math.round(Number(levels[i]) || 0)))]))
+}

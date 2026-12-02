@@ -6,6 +6,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
+import { ParentsGuide } from '@/components/parents-guide';
 import { TrailerPlayer } from '@/components/trailer-player';
 import { ensureDetails, entryFor, findMovie, markSeen, rate, toggleWatchlist, pickWatchlistMovie, tonightPick, unmarkSeen, useEngine, watchlist, watchOn } from '@/lib/engine';
 import { Button, genreList, Group, Icon, metaLine, Poster, Row, SectionFooter, SectionHeader, Stars, usePalette } from '@/lib/ui';
@@ -118,6 +119,8 @@ export default function MovieScreen() {
 
         {details?.tagline ? <Text style={[styles.tagline, { color: p.label2 }]}>{details.tagline}</Text> : null}
         {movie.overview ? <Text style={[styles.overview, { color: p.label }]}>{movie.overview}</Text> : null}
+
+        <ParentsGuide movieId={movie.id} />
 
         <SectionHeader>{t('Have you seen it?')}</SectionHeader>
         <Group>

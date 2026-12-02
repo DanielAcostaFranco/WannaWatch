@@ -37,12 +37,12 @@ config.server = {
     const base = expoEnhance ? expoEnhance(middleware, server) : middleware
     return (request, response, next) => {
       // The taste-vector catalog (built by scripts/catalog/build.mjs into ../public/catalog).
-      if (request.url && /^\/catalog\/catalog-v\d+\.json$/.test(request.url.split('?')[0])) {
+      if (request.url && /^\/catalog\/(catalog-v\d+|parents)\.json$/.test(request.url.split('?')[0])) {
         const file = path.join(root, 'public', request.url.split('?')[0])
         if (!fs.existsSync(file)) { response.writeHead(404); response.end(); return }
         // Compressed: the ~15 MB file shrinks to a few MB over the tunnel (the phone decompresses it itself).
         const gzip = /\bgzip\b/.test(request.headers['accept-encoding'] || '')
-        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', ...(gzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}) })
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': request.url.includes('parents') ? 'no-cache' : 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', ...(gzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}) })
         const stream = fs.createReadStream(file)
         if (gzip) stream.pipe(zlib.createGzip()).pipe(response); else stream.pipe(response)
         return

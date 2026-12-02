@@ -14,7 +14,7 @@ import { supabase, supabaseConfigured } from './supabase';
 // Shared web modules (plain JS).
 import { CALIBRATION_TARGET, MOODS } from '../../../src/constants.js';
 import { emptyModel } from '../../../src/model.js';
-import { catalogReady, ensureTaste, loadCatalog, onboardingChoices, rankCatalog, refreshReleases, restoreReleases, tonightCandidates } from '../../../src/catalog.js';
+import { catalogReady, ensureTaste, loadCatalog, loadParentsGuide, onboardingChoices, parentsGuide, rankCatalog, refreshReleases, restoreReleases, tonightCandidates } from '../../../src/catalog.js';
 import { availability, friendsWhoWant, groupMatches, pickFromWatchlist, rankWatchlist, defaultTonightOptions, diverseRank, isExcluded, learnedFocus, moodFit, movieKey, needsRatingCheck, pickTonight, ratingSummary, serviceName, tasteScore, tasteSummary, tonightPicks } from '../../../src/recommendations.js';
 import {
   answerWatchCheck, cacheAvailability, needsAvailability, withAvailability, applySwipe, clearSeen, defaultState, dueWatchCheck, startWatching, genreState, libraryEntry, loadState, persist, seenEntries,
@@ -704,6 +704,10 @@ export const pushPrefs = () => pushProfile(state);
 // ---------------------------------------------------------------- taste-vector catalog
 
 // Downloaded from the dev server / deployment (public/catalog). Until it arrives, Discover uses TMDB lanes.
+// Parents guide levels (small file, refreshed each launch; the last copy works offline).
+loadParentsGuide(apiBase, storage).then(() => emit()).catch(() => {});
+export const parentsGuideFor = (id: number) => parentsGuide(id) as null | Record<'language' | 'drugs' | 'violence' | 'sex' | 'themes', number>;
+
 loadCatalog(apiBase, readCatalog).then(() => {
   restoreReleases(storage);
   ensureTaste(state);
